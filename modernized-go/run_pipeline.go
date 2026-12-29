@@ -17,39 +17,68 @@ func main() {
     outDir, _ := filepath.Abs("./output_data")
     _ = os.MkdirAll(outDir, 0755)
 
-    env := os.Environ()
-    setEnv := func(k, v string) {
-        env = append(env, fmt.Sprintf("%s=%s", k, v))
+    makeEnv := func(overrides map[string]string) []string {
+        env := os.Environ()
+        for k, v := range overrides {
+            env = append(env, fmt.Sprintf("%s=%s", k, v))
+        }
+        return env
     }
 
-    setEnv("COBOL_DD_ACCTFILE", filepath.Join(baseDir, "acctdata.txt"))
-    setEnv("COBOL_DD_DALYTRAN", filepath.Join(baseDir, "dailytran.txt"))
-    setEnv("COBOL_DD_XREFFILE", filepath.Join(baseDir, "cardxref.txt"))
-    setEnv("COBOL_DD_TCATBALF", filepath.Join(baseDir, "tcatbal.txt"))
-    setEnv("COBOL_DD_DISCGRP", filepath.Join(baseDir, "discgrp.txt"))
-
-    setEnv("COBOL_OUT_ACCTFILE", filepath.Join(outDir, "acctdata_updated.txt"))
-    setEnv("COBOL_OUT_TCATBALF", filepath.Join(outDir, "tcatbal_updated.txt"))
-    setEnv("COBOL_OUT_TRANFILE", filepath.Join(outDir, "transact_posted.txt"))
-    setEnv("COBOL_OUT_DALYREJS", filepath.Join(outDir, "dalyrejs.txt"))
-    setEnv("COBOL_OUT_TRANSACT", filepath.Join(outDir, "transact_interest.txt"))
-
-    runProg := func(name, desc string) {
+    runProg := func(name, desc string, env []string, args ...string) {
         t0 := time.Now()
-        cmd := exec.Command("go", "run", name)
+        cmdArgs := append([]string{"run", name}, args...)
+        cmd := exec.Command("go", cmdArgs...)
         cmd.Env = env
         out, err := cmd.CombinedOutput()
         dt := time.Since(t0)
         if err != nil {
             fmt.Printf("❌ [%s] %s FAILED (%v)\n%s\n", name, desc, dt, string(out))
-            return
+            os.Exit(1)
         }
         fmt.Printf("✅ [%s] %s SUCCESS (%v)\n", name, desc, dt)
     }
 
-    runProg("cbact01c.go", "Account Master File Extraction (50 Accounts)")
-    runProg("cbtrn02c.go", "Daily Transaction Posting (300 Daily Transactions)")
-    runProg("cbact04c.go", "Interest Calculation & Accrual Engine")
+    acctOrig := filepath.Join(baseDir, "acctdata.txt")
+    tcatOrig := filepath.Join(baseDir, "tcatbal.txt")
+    xrefOrig := filepath.Join(baseDir, "cardxref.txt")
+    dalyOrig := filepath.Join(baseDir, "dailytran.txt")
+    discOrig := filepath.Join(baseDir, "discgrp.txt")
+
+    acctPosted := filepath.Join(outDir, "acctdata_updated.txt")
+    tcatPosted := filepath.Join(outDir, "tcatbal_updated.txt")
+    tranPosted := filepath.Join(outDir, "transact_posted.txt")
+    dalyRejs := filepath.Join(outDir, "dalyrejs.txt")
+    acctAfterInt := filepath.Join(outDir, "acctdata_after_interest.txt")
+    tranInterest := filepath.Join(outDir, "transact_interest.txt")
+
+    // Step 1: Extraction (somente leitura)
+    runProg("cbact01c.go", "Account Master File Extraction (50 Accounts)", makeEnv(map[string]string{
+        "COBOL_DD_ACCTFILE": acctOrig,
+    }))
+
+    // Step 2: POSTTRAN (CBTRN02C) - produz saldos atualizados de contas e categorias
+    runProg("cbtrn02c.go", "Daily Transaction Posting (300 Daily Transactions)", makeEnv(map[string]string{
+        "COBOL_DD_ACCTFILE":  acctOrig,
+        "COBOL_DD_DALYTRAN":  dalyOrig,
+        "COBOL_DD_XREFFILE":  xrefOrig,
+        "COBOL_DD_TCATBALF":  tcatOrig,
+        "COBOL_OUT_ACCTFILE": acctPosted,
+        "COBOL_OUT_TCATBALF": tcatPosted,
+        "COBOL_OUT_TRANFILE": tranPosted,
+        "COBOL_OUT_DALYREJS": dalyRejs,
+    }))
+
+    // Step 3: INTCALC (CBACT04C) - le saldos POSTADOS e NAO sobrescreve acctdata_updated.txt
+    // PARM oficial de app/jcl/INTCALC.jcl: PARM='2022071800'
+    runProg("cbact04c.go", "Interest Calculation & Accrual Engine", makeEnv(map[string]string{
+        "COBOL_DD_ACCTFILE":  acctPosted,
+        "COBOL_DD_TCATBALF":  tcatPosted,
+        "COBOL_DD_XREFFILE":  xrefOrig,
+        "COBOL_DD_DISCGRP":   discOrig,
+        "COBOL_OUT_ACCTFILE": acctAfterInt,
+        "COBOL_OUT_TRANSACT": tranInterest,
+    }), "2022071800")
 
     fmt.Println("================================================================================")
     fmt.Println("📊 REPRODUCIBILITY RESULTS:")

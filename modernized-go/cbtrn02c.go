@@ -184,7 +184,10 @@ func cPow10(s int) *big.Int {
     return p
 }
 func cRat(val int64, scale int) *big.Rat {
-    if scale <= 0 { return new(big.Rat).SetInt64(val) }
+    if scale == 0 { return new(big.Rat).SetInt64(val) }
+    if scale < 0 {
+        return new(big.Rat).SetInt(new(big.Int).Mul(big.NewInt(val), cPow10(-scale)))
+    }
     return new(big.Rat).SetFrac(big.NewInt(val), cPow10(scale))
 }
 func cRatLit(lit string) *big.Rat {
@@ -201,7 +204,12 @@ func cRatDiv(a, b *big.Rat) *big.Rat {
 }
 func cRatNeg(a *big.Rat) *big.Rat { return new(big.Rat).Neg(a) }
 func cToInt(r *big.Rat, targetScale int, rounded bool, maxAbs int64, sizeErr *bool) int64 {
-    scaled := new(big.Rat).Mul(r, new(big.Rat).SetInt(cPow10(targetScale)))
+    var scaled *big.Rat
+    if targetScale >= 0 {
+        scaled = new(big.Rat).Mul(r, new(big.Rat).SetInt(cPow10(targetScale)))
+    } else {
+        scaled = new(big.Rat).Quo(r, new(big.Rat).SetInt(cPow10(-targetScale)))
+    }
     num := new(big.Int).Set(scaled.Num())
     den := new(big.Int).Set(scaled.Denom())
     q, rem := new(big.Int), new(big.Int)
@@ -229,6 +237,15 @@ func cRescale(val int64, fromScale, toScale int) int64 {
     if fromScale == toScale { return val }
     var dummy bool
     return cToInt(cRat(val, fromScale), toScale, false, 0, &dummy)
+}
+func cAssignRat(dst *int64, r *big.Rat, targetScale int, rounded bool, maxAbs int64, sizeErr *bool) {
+    var err bool
+    v := cToInt(r, targetScale, rounded, maxAbs, &err)
+    if err {
+        *sizeErr = true
+        return
+    }
+    *dst = v
 }
 func cAssignInt(dst *int64, newVal int64, maxAbs int64, sizeErr *bool) {
     if maxAbs > 0 && (newVal > maxAbs || newVal < -maxAbs) {
@@ -410,9 +427,9 @@ func cobolDliDispatch(args ...interface{}) {
     st := imsGetState(dbName)
 
     setPcb := func(lvl, status, seg string) {
-        if pcbLeaves[1].CanSet() { pcbLeaves[1].SetString(lvl) }
-        if pcbLeaves[2].CanSet() { pcbLeaves[2].SetString(status) }
-        if pcbLeaves[4].CanSet() { pcbLeaves[4].SetString(seg) }
+        if len(pcbLeaves) > 1 && pcbLeaves[1].CanSet() && pcbLeaves[1].Kind() == reflect.String { pcbLeaves[1].SetString(lvl) }
+        if len(pcbLeaves) > 2 && pcbLeaves[2].CanSet() && pcbLeaves[2].Kind() == reflect.String { pcbLeaves[2].SetString(status) }
+        if len(pcbLeaves) > 5 && pcbLeaves[5].CanSet() && pcbLeaves[5].Kind() == reflect.String { pcbLeaves[5].SetString(seg) }
     }
     var ssas []string
     for _, a := range args[3:] {
@@ -450,7 +467,7 @@ func cobolDliDispatch(args ...interface{}) {
         segOut = seg
         setPcb(fmt.Sprintf("%02d", len(ssas)), "  ", segOut)
 
-    case "GU":
+    case "GU", "GHU":
         nd := imsFindChain(st.root, ssas)
         if nd == nil {
             st.cursor = nil
@@ -464,7 +481,7 @@ func cobolDliDispatch(args ...interface{}) {
             setPcb(fmt.Sprintf("%02d", len(ssas)), "  ", segOut)
         }
 
-    case "GNP":
+    case "GNP", "GHNP":
         if st.parentAnchor == nil { statusOut = "GP"; setPcb("00", "GP", ""); break }
         var list []*imsNode
         imsPreOrder(st.parentAnchor, &list)
@@ -490,7 +507,7 @@ func cobolDliDispatch(args ...interface{}) {
             setPcb("02", "  ", segOut)
         }
 
-    case "GN":
+    case "GN", "GHN":
         var list []*imsNode
         imsPreOrder(st.root, &list)
         startIdx := 0
@@ -538,10 +555,49 @@ func cobolDliDispatch(args ...interface{}) {
     }
     imsTraceLog = append(imsTraceLog, fmt.Sprintf("[TRACE DLI] op=%-4s ssa=%v -> status=%q seg=%s", op, ssas, statusOut, segOut))
 }
+func cobolExecDli(op, dbName string, ioPtr interface{}, dibstatPtr *string, ssas ...string) {
+    upOp := strings.ToUpper(strings.TrimSpace(op))
+    if upOp == "CHKP" || upOp == "SYNC" || upOp == "XRST" {
+        if dibstatPtr != nil { *dibstatPtr = "  " }
+        return
+    }
+    if dbName == "" { dbName = "BANKDB" }
+    pcb := struct{ Db, Lvl, St, Proc, Seg string }{Db: dbName}
+    fn := upOp
+    if fn == "GHU" { fn = "GU" }
+    if fn == "GHN" { fn = "GN" }
+    if fn == "GHNP" { fn = "GNP" }
+    args := []interface{}{&fn, &pcb, ioPtr}
+    for i := range ssas {
+        s := ssas[i]
+        args = append(args, &s)
+    }
+    cobolDliDispatch(args...)
+    if dibstatPtr != nil { *dibstatPtr = pcb.St }
+}
 func init() { cobolRegister("CBLTDLI", cobolDliDispatch) }
 
+func cobolAbend(code int, msg string) {
+    exitCode := code
+    if exitCode <= 0 || exitCode > 125 {
+        exitCode = 1
+    }
+    fmt.Fprintln(os.Stderr, fmt.Sprintf("[COBOL ABEND %d] %s", code, msg))
+    os.Exit(exitCode)
+}
 func cobolCall(mod string, args ...interface{}) {
-    fn, ok := cobolRegistry[strings.ToUpper(mod)]
+    up := strings.ToUpper(mod)
+    if up == "CEE3ABD" || up == "ILBOABN0" {
+        code := 1
+        for _, a := range args {
+            if p, ok := a.(*int64); ok && p != nil && *p > 0 {
+                code = int(*p)
+                break
+            }
+        }
+        cobolAbend(code, up + " called")
+    }
+    fn, ok := cobolRegistry[up]
     if !ok { return }
     fn(args...)
 }
@@ -611,34 +667,103 @@ func cobolFormatZoned(val int64, width int, signed bool) string {
     }
     return s
 }
-func cobolUnpackFixed(line string, dstPtr interface{}, widths []int, signed []bool) {
+func cobolParseBinary(b []byte, signed bool) int64 {
+    if len(b) == 0 { return 0 }
+    var u uint64
+    for _, by := range b { u = (u << 8) | uint64(by) }
+    if signed && (b[0]&0x80) != 0 {
+        switch len(b) {
+        case 2:
+            return int64(int16(uint16(u)))
+        case 4:
+            return int64(int32(uint32(u)))
+        default:
+            return int64(u)
+        }
+    }
+    return int64(u)
+}
+func cobolFormatBinary(val int64, w int) []byte {
+    if w <= 0 { return nil }
+    out := make([]byte, w)
+    u := uint64(val)
+    for i := w - 1; i >= 0; i-- {
+        out[i] = byte(u & 0xFF)
+        u >>= 8
+    }
+    return out
+}
+func cobolParsePacked(b []byte) int64 {
+    if len(b) == 0 { return 0 }
+    var v int64
+    for i := 0; i < len(b)-1; i++ {
+        v = v*10 + int64((b[i]>>4)&0x0F)
+        v = v*10 + int64(b[i]&0x0F)
+    }
+    last := b[len(b)-1]
+    v = v*10 + int64((last>>4)&0x0F)
+    if (last & 0x0F) == 0x0D { v = -v }
+    return v
+}
+func cobolFormatPacked(val int64, w int, signed bool) []byte {
+    if w <= 0 { return nil }
+    neg := val < 0
+    av := val
+    if av < 0 { av = -av }
+    out := make([]byte, w)
+    var nib byte = 0x0F
+    if signed {
+        if neg { nib = 0x0D } else { nib = 0x0C }
+    }
+    out[w-1] = byte((av%10)<<4) | nib
+    av /= 10
+    for i := w - 2; i >= 0; i-- {
+        lo := byte(av % 10); av /= 10
+        hi := byte(av % 10); av /= 10
+        out[i] = (hi << 4) | lo
+    }
+    return out
+}
+func cobolUnpackFixedEx(line string, dstPtr interface{}, widths []int, signed []bool, usages []string) {
     var leaves []reflect.Value
     collectLeafVals(reflect.ValueOf(dstPtr), &leaves)
     pos := 0
     for i := 0; i < len(leaves) && i < len(widths); i++ {
         w := widths[i]
         if w <= 0 { continue }
+        usg := "D"
+        if i < len(usages) && usages[i] != "" { usg = usages[i] }
+        sig := false
+        if i < len(signed) { sig = signed[i] }
         chunk := ""
         if pos < len(line) {
             end := pos + w
             if end > len(line) {
-                chunk = line[pos:] + strings.Repeat(" ", end-len(line))
+                padCh := " "
+                if usg != "D" { padCh = string([]byte{0}) }
+                chunk = line[pos:] + strings.Repeat(padCh, end-len(line))
             } else {
                 chunk = line[pos:end]
             }
         } else {
-            chunk = strings.Repeat(" ", w)
+            if usg != "D" { chunk = strings.Repeat(string([]byte{0}), w) } else { chunk = strings.Repeat(" ", w) }
         }
         pos += w
         if !leaves[i].CanSet() { continue }
         if leaves[i].Kind() == reflect.Int64 {
-            leaves[i].SetInt(cobolParseZoned(chunk))
+            if usg == "B" {
+                leaves[i].SetInt(cobolParseBinary([]byte(chunk), sig))
+            } else if usg == "P" {
+                leaves[i].SetInt(cobolParsePacked([]byte(chunk)))
+            } else {
+                leaves[i].SetInt(cobolParseZoned(chunk))
+            }
         } else if leaves[i].Kind() == reflect.String {
             leaves[i].SetString(chunk)
         }
     }
 }
-func cobolPackFixed(srcPtr interface{}, widths []int, signed []bool) string {
+func cobolPackFixedEx(srcPtr interface{}, widths []int, signed []bool, usages []string) string {
     var leaves []reflect.Value
     collectLeafVals(reflect.ValueOf(srcPtr), &leaves)
     var sb strings.Builder
@@ -647,14 +772,28 @@ func cobolPackFixed(srcPtr interface{}, widths []int, signed []bool) string {
         if w <= 0 { continue }
         sig := false
         if i < len(signed) { sig = signed[i] }
+        usg := "D"
+        if i < len(usages) && usages[i] != "" { usg = usages[i] }
         if leaves[i].Kind() == reflect.Int64 {
-            sb.WriteString(cobolFormatZoned(leaves[i].Int(), w, sig))
+            if usg == "B" {
+                sb.Write(cobolFormatBinary(leaves[i].Int(), w))
+            } else if usg == "P" {
+                sb.Write(cobolFormatPacked(leaves[i].Int(), w, sig))
+            } else {
+                sb.WriteString(cobolFormatZoned(leaves[i].Int(), w, sig))
+            }
         } else if leaves[i].Kind() == reflect.String {
             s := leaves[i].String()
             if len(s) >= w { sb.WriteString(s[:w]) } else { sb.WriteString(s + strings.Repeat(" ", w-len(s))) }
         }
     }
     return sb.String()
+}
+func cobolUnpackFixed(line string, dstPtr interface{}, widths []int, signed []bool) {
+    cobolUnpackFixedEx(line, dstPtr, widths, signed, nil)
+}
+func cobolPackFixed(srcPtr interface{}, widths []int, signed []bool) string {
+    return cobolPackFixedEx(srcPtr, widths, signed, nil)
 }
 func cobolSetFileStatus(stPtr interface{}, code string) {
     if stPtr == nil { return }
@@ -678,21 +817,53 @@ type cobolGenFile struct {
     akOff     int
     akLen     int
     rows      []string
+    usages    []string
+    pkOrder   []int
     pkMap     map[string]int
     akMap     map[string][]int
     cursor    int
     lastIdx   int
+    outFile   *os.File
 }
 var cobolGenFiles = map[string]*cobolGenFile{}
+
+func cobolGenSetUsages(fileName string, usages []string) {
+    if gf, ok := cobolGenFiles[fileName]; ok {
+        gf.usages = usages
+    }
+}
 
 func cobolSliceKey(line string, off, length int) string {
     if length <= 0 || off+length > len(line) { return "" }
     return line[off : off+length]
 }
+func cobolResolveOutPath(gf *cobolGenFile) string {
+    outPath := os.Getenv("COBOL_OUT_" + strings.ToUpper(gf.dd))
+    if outPath == "" && (gf.mode == "OUTPUT" || gf.mode == "EXTEND") {
+        outPath = os.Getenv("COBOL_DD_" + strings.ToUpper(gf.dd))
+    }
+    return outPath
+}
+func cobolFlushGenFile(gf *cobolGenFile) {
+    if gf.mode != "OUTPUT" && gf.mode != "I-O" && gf.mode != "EXTEND" {
+        return
+    }
+    outPath := cobolResolveOutPath(gf)
+    if outPath == "" {
+        return
+    }
+    if len(gf.rows) == 0 {
+        _ = os.WriteFile(outPath, []byte{}, 0644)
+        return
+    }
+    _ = os.WriteFile(outPath, []byte(strings.Join(gf.rows, string([]byte{10}))+string([]byte{10})), 0644)
+}
 func cobolRebuildGenIdx(gf *cobolGenFile) {
     gf.pkMap = map[string]int{}
     gf.akMap = map[string][]int{}
+    gf.pkOrder = gf.pkOrder[:0]
     for i, r := range gf.rows {
+        gf.pkOrder = append(gf.pkOrder, i)
         if gf.pkLen > 0 {
             pk := cobolSliceKey(r, gf.pkOff, gf.pkLen)
             gf.pkMap[pk] = i
@@ -702,6 +873,13 @@ func cobolRebuildGenIdx(gf *cobolGenFile) {
             gf.akMap[ak] = append(gf.akMap[ak], i)
         }
     }
+    if gf.isIndexed && gf.pkLen > 0 {
+        sort.SliceStable(gf.pkOrder, func(a, b int) bool {
+            ka := cobolSliceKey(gf.rows[gf.pkOrder[a]], gf.pkOff, gf.pkLen)
+            kb := cobolSliceKey(gf.rows[gf.pkOrder[b]], gf.pkOff, gf.pkLen)
+            return ka < kb
+        })
+    }
 }
 func cobolGenOpen(fileName, dd, mode string, isIndexed, isRandom bool, pkOff, pkLen, akOff, akLen int, statusPtr interface{}) {
     gf := &cobolGenFile{
@@ -710,16 +888,45 @@ func cobolGenOpen(fileName, dd, mode string, isIndexed, isRandom bool, pkOff, pk
         pkMap: map[string]int{}, akMap: map[string][]int{}, lastIdx: -1,
     }
     path := os.Getenv("COBOL_DD_" + strings.ToUpper(dd))
-    if (mode == "INPUT" || mode == "I-O") && path != "" {
+    if mode == "INPUT" || mode == "I-O" {
+        if path == "" {
+            cobolSetFileStatus(statusPtr, "35")
+            cobolGenFiles[fileName] = gf
+            return
+        }
         if raw, err := os.ReadFile(path); err == nil {
             for _, ln := range strings.Split(strings.ReplaceAll(string(raw), string([]byte{13, 10}), string([]byte{10})), string([]byte{10})) {
                 if ln != "" { gf.rows = append(gf.rows, ln) }
             }
             cobolRebuildGenIdx(gf)
-        } else if mode == "INPUT" {
+        } else {
             cobolSetFileStatus(statusPtr, "35")
             cobolGenFiles[fileName] = gf
             return
+        }
+    } else if mode == "EXTEND" {
+        if path != "" {
+            if raw, err := os.ReadFile(path); err == nil {
+                for _, ln := range strings.Split(strings.ReplaceAll(string(raw), string([]byte{13, 10}), string([]byte{10})), string([]byte{10})) {
+                    if ln != "" { gf.rows = append(gf.rows, ln) }
+                }
+                cobolRebuildGenIdx(gf)
+            }
+        }
+        if outPath := cobolResolveOutPath(gf); outPath != "" && !gf.isIndexed {
+            if f, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
+                gf.outFile = f
+            }
+        } else {
+            cobolFlushGenFile(gf)
+        }
+    } else if mode == "OUTPUT" {
+        if outPath := cobolResolveOutPath(gf); outPath != "" && !gf.isIndexed {
+            if f, err := os.Create(outPath); err == nil {
+                gf.outFile = f
+            }
+        } else {
+            cobolFlushGenFile(gf)
         }
     }
     cobolGenFiles[fileName] = gf
@@ -728,12 +935,11 @@ func cobolGenOpen(fileName, dd, mode string, isIndexed, isRandom bool, pkOff, pk
 func cobolGenClose(fileName string, statusPtr interface{}) {
     gf, ok := cobolGenFiles[fileName]
     if !ok { cobolSetFileStatus(statusPtr, "00"); return }
-    if gf.mode == "OUTPUT" || gf.mode == "I-O" {
-        outPath := os.Getenv("COBOL_OUT_" + strings.ToUpper(gf.dd))
-        if outPath == "" && gf.mode == "OUTPUT" { outPath = os.Getenv("COBOL_DD_" + strings.ToUpper(gf.dd)) }
-        if outPath != "" {
-            _ = os.WriteFile(outPath, []byte(strings.Join(gf.rows, string([]byte{10}))+string([]byte{10})), 0644)
-        }
+    if gf.outFile != nil {
+        _ = gf.outFile.Close()
+        gf.outFile = nil
+    } else {
+        cobolFlushGenFile(gf)
     }
     cobolSetFileStatus(statusPtr, "00")
 }
@@ -753,15 +959,25 @@ func cobolGenRead(fileName string, dstPtr interface{}, widths []int, signed []bo
             cobolSetFileStatus(statusPtr, "23"); *ioErr = true; return
         }
         gf.lastIdx = idx
-        cobolUnpackFixed(gf.rows[idx], dstPtr, widths, signed)
+        for pos, rIdx := range gf.pkOrder {
+            if rIdx == idx {
+                gf.cursor = pos + 1
+                break
+            }
+        }
+        cobolUnpackFixedEx(gf.rows[idx], dstPtr, widths, signed, gf.usages)
         cobolSetFileStatus(statusPtr, "00")
         return
     }
     if gf.cursor >= len(gf.rows) {
         cobolSetFileStatus(statusPtr, "10"); *ioErr = true; return
     }
-    gf.lastIdx = gf.cursor
-    cobolUnpackFixed(gf.rows[gf.cursor], dstPtr, widths, signed)
+    physIdx := gf.cursor
+    if gf.isIndexed && gf.pkLen > 0 && len(gf.pkOrder) == len(gf.rows) {
+        physIdx = gf.pkOrder[gf.cursor]
+    }
+    gf.lastIdx = physIdx
+    cobolUnpackFixedEx(gf.rows[physIdx], dstPtr, widths, signed, gf.usages)
     gf.cursor++
     cobolSetFileStatus(statusPtr, "00")
 }
@@ -769,13 +985,14 @@ func cobolGenWrite(fileName string, srcPtr interface{}, widths []int, signed []b
     gf, ok := cobolGenFiles[fileName]
     if !ok { cobolSetFileStatus(statusPtr, "48"); *ioErr = true; return }
     *ioErr = false
-    rec := cobolPackFixed(srcPtr, widths, signed)
+    rec := cobolPackFixedEx(srcPtr, widths, signed, gf.usages)
     if gf.isIndexed && gf.pkLen > 0 {
         pk := cobolSliceKey(rec, gf.pkOff, gf.pkLen)
         if isRewrite {
             if idx, exists := gf.pkMap[pk]; exists {
                 gf.rows[idx] = rec
                 cobolRebuildGenIdx(gf)
+                cobolFlushGenFile(gf)
                 cobolSetFileStatus(statusPtr, "00")
                 return
             }
@@ -786,10 +1003,16 @@ func cobolGenWrite(fileName string, srcPtr interface{}, widths []int, signed []b
         }
         gf.rows = append(gf.rows, rec)
         cobolRebuildGenIdx(gf)
+        cobolFlushGenFile(gf)
         cobolSetFileStatus(statusPtr, "00")
         return
     }
     gf.rows = append(gf.rows, rec)
+    if gf.outFile != nil {
+        _, _ = gf.outFile.WriteString(rec + string([]byte{10}))
+    } else {
+        cobolFlushGenFile(gf)
+    }
     cobolSetFileStatus(statusPtr, "00")
 }
 
@@ -1124,7 +1347,19 @@ func Executar_Cbtrn02c() {
     _ = para_zGetDb2FormatTimestamp
     _ = para_f9999AbendProgram
     _ = para_f9910DisplayIoStatus
-    para_f0000DalytranOpen = func() {
+    cobolParas := make([]func() int, 26)
+    var cobolRunRange func(startPC, stopAfterPC int)
+    cobolRunRange = func(startPC, stopAfterPC int) {
+        for pc := startPC; pc >= 0 && pc < len(cobolParas) && !goback; {
+            next := cobolParas[pc]()
+            if goback { return }
+            if next >= 0 { pc = next; continue }
+            if pc == stopAfterPC { return }
+            pc++
+        }
+    }
+    _ = cobolRunRange
+    cobolParas[0] = func() int {
         ws.ApplResult = 8
         cobolGenOpen("DALYTRAN-FILE", "DALYTRAN", "INPUT", false, false, 0, 0, 0, 0, &ws.DalytranStatus)
         if strings.TrimRight(cobolGroupStr(ws.DalytranStatus), " ") == strings.TrimRight("00", " ") {
@@ -1137,12 +1372,14 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR OPENING DALYTRAN")
             cobolCopyStruct(&ws.DalytranStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f0100TranfileOpen = func() {
+    para_f0000DalytranOpen = func() { cobolRunRange(0, 0) }
+    cobolParas[1] = func() int {
         ws.ApplResult = 8
         cobolGenOpen("TRANSACT-FILE", "TRANFILE", "OUTPUT", true, true, 0, 16, 0, 0, &ws.TranfileStatus)
         if strings.TrimRight(cobolGroupStr(ws.TranfileStatus), " ") == strings.TrimRight("00", " ") {
@@ -1155,12 +1392,14 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR OPENING TRANSACTION FILE")
             cobolCopyStruct(&ws.TranfileStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f0200XreffileOpen = func() {
+    para_f0100TranfileOpen = func() { cobolRunRange(1, 1) }
+    cobolParas[2] = func() int {
         ws.ApplResult = 8
         cobolGenOpen("XREF-FILE", "XREFFILE", "INPUT", true, true, 0, 16, 0, 0, &ws.XreffileStatus)
         if strings.TrimRight(cobolGroupStr(ws.XreffileStatus), " ") == strings.TrimRight("00", " ") {
@@ -1173,12 +1412,14 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR OPENING CROSS REF FILE")
             cobolCopyStruct(&ws.XreffileStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f0300DalyrejsOpen = func() {
+    para_f0200XreffileOpen = func() { cobolRunRange(2, 2) }
+    cobolParas[3] = func() int {
         ws.ApplResult = 8
         cobolGenOpen("DALYREJS-FILE", "DALYREJS", "OUTPUT", false, false, 0, 0, 0, 0, &ws.DalyrejsStatus)
         if strings.TrimRight(cobolGroupStr(ws.DalyrejsStatus), " ") == strings.TrimRight("00", " ") {
@@ -1191,12 +1432,14 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR OPENING DALY REJECTS FILE")
             cobolCopyStruct(&ws.DalyrejsStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f0400AcctfileOpen = func() {
+    para_f0300DalyrejsOpen = func() { cobolRunRange(3, 3) }
+    cobolParas[4] = func() int {
         ws.ApplResult = 8
         cobolGenOpen("ACCOUNT-FILE", "ACCTFILE", "I-O", true, true, 0, 11, 0, 0, &ws.AcctfileStatus)
         if strings.TrimRight(cobolGroupStr(ws.AcctfileStatus), " ") == strings.TrimRight("00", " ") {
@@ -1209,12 +1452,14 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR OPENING ACCOUNT MASTER FILE")
             cobolCopyStruct(&ws.AcctfileStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f0500TcatbalfOpen = func() {
+    para_f0400AcctfileOpen = func() { cobolRunRange(4, 4) }
+    cobolParas[5] = func() int {
         ws.ApplResult = 8
         cobolGenOpen("TCATBAL-FILE", "TCATBALF", "I-O", true, true, 0, 17, 0, 0, &ws.TcatbalfStatus)
         if strings.TrimRight(cobolGroupStr(ws.TcatbalfStatus), " ") == strings.TrimRight("00", " ") {
@@ -1227,12 +1472,14 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR OPENING TRANSACTION BALANCE FILE")
             cobolCopyStruct(&ws.TcatbalfStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f1000DalytranGetNext = func() {
+    para_f0500TcatbalfOpen = func() { cobolRunRange(5, 5) }
+    cobolParas[6] = func() int {
         cobolGenRead("DALYTRAN-FILE", &ws.DalytranRecord, []int{16, 2, 4, 10, 100, 11, 9, 50, 50, 10, 16, 26, 26, 20}, []bool{false, false, false, false, false, true, false, false, false, false, false, false, false, false}, nil, nil, nil, false, &ws.DalytranStatus, &cobolIoErr)
         if strings.TrimRight(cobolGroupStr(ws.DalytranStatus), " ") == strings.TrimRight("00", " ") {
             ws.ApplResult = 0
@@ -1251,22 +1498,26 @@ func Executar_Cbtrn02c() {
                 fmt.Println("ERROR READING DALYTRAN FILE")
                 cobolCopyStruct(&ws.DalytranStatus, &ws.IoStatus)
                 para_f9910DisplayIoStatus()
-                if goback { return }
+                if goback { return -1 }
                 para_f9999AbendProgram()
-                if goback { return }
+                if goback { return -1 }
             }
         }
+        return -1
     }
-    para_f1500ValidateTran = func() {
+    para_f1000DalytranGetNext = func() { cobolRunRange(6, 6) }
+    cobolParas[7] = func() int {
         para_f1500ALookupXref()
-        if goback { return }
+        if goback { return -1 }
         if ws.WsValidationTrailer.WsValidationFailReason == 0 {
             para_f1500BLookupAcct()
-            if goback { return }
+            if goback { return -1 }
         } else {
         }
+        return -1
     }
-    para_f1500ALookupXref = func() {
+    para_f1500ValidateTran = func() { cobolRunRange(7, 7) }
+    cobolParas[8] = func() int {
         ws.FdXreffileRec.FdXrefCardNum = ws.DalytranRecord.DalytranCardNum
         cobolGenRead("XREF-FILE", &ws.CardXrefRecord, []int{16, 9, 11, 14}, []bool{false, false, false, false}, &ws.FdXreffileRec.FdXrefCardNum, []int{16}, []bool{false}, false, &ws.XreffileStatus, &cobolIoErr)
         if cobolIoErr {
@@ -1274,8 +1525,10 @@ func Executar_Cbtrn02c() {
             ws.WsValidationTrailer.WsValidationFailReasonDesc = "INVALID CARD NUMBER FOUND"
         } else {
         }
+        return -1
     }
-    para_f1500BLookupAcct = func() {
+    para_f1500ALookupXref = func() { cobolRunRange(8, 8) }
+    cobolParas[9] = func() int {
         ws.FdAcctfileRec.FdAcctId = ws.CardXrefRecord.XrefAcctId
         cobolGenRead("ACCOUNT-FILE", &ws.AccountRecord, []int{11, 1, 12, 12, 12, 10, 10, 10, 12, 12, 10, 10, 178}, []bool{false, false, true, true, true, false, false, false, true, true, false, false, false}, &ws.FdAcctfileRec.FdAcctId, []int{11}, []bool{false}, false, &ws.AcctfileStatus, &cobolIoErr)
         if cobolIoErr {
@@ -1294,8 +1547,10 @@ func Executar_Cbtrn02c() {
                 ws.WsValidationTrailer.WsValidationFailReasonDesc = "TRANSACTION RECEIVED AFTER ACCT EXPIRATION"
             }
         }
+        return -1
     }
-    para_f2000PostTransaction = func() {
+    para_f1500BLookupAcct = func() { cobolRunRange(9, 9) }
+    cobolParas[10] = func() int {
         ws.TranRecord.TranId = ws.DalytranRecord.DalytranId
         ws.TranRecord.TranTypeCd = ws.DalytranRecord.DalytranTypeCd
         ws.TranRecord.TranCatCd = ws.DalytranRecord.DalytranCatCd
@@ -1309,18 +1564,20 @@ func Executar_Cbtrn02c() {
         ws.TranRecord.TranCardNum = ws.DalytranRecord.DalytranCardNum
         ws.TranRecord.TranOrigTs = ws.DalytranRecord.DalytranOrigTs
         para_zGetDb2FormatTimestamp()
-        if goback { return }
+        if goback { return -1 }
         ws.TranRecord.TranProcTs = ws.Db2FormatTs
         para_f2700UpdateTcatbal()
-        if goback { return }
+        if goback { return -1 }
         para_f2800UpdateAccountRec()
-        if goback { return }
+        if goback { return -1 }
         para_f2900WriteTransactionFile()
-        if goback { return }
+        if goback { return -1 }
+        return -1
     }
-    para_f2500WriteRejectRec = func() {
-        ws.RejectRecord.RejectTranData = fmt.Sprint(ws.DalytranRecord)
-        ws.RejectRecord.ValidationTrailer = fmt.Sprint(ws.WsValidationTrailer)
+    para_f2000PostTransaction = func() { cobolRunRange(10, 10) }
+    cobolParas[11] = func() int {
+        ws.RejectRecord.RejectTranData = cobolPackFixed(&ws.DalytranRecord, []int{16, 2, 4, 10, 100, 11, 9, 50, 50, 10, 16, 26, 26, 20}, []bool{false, false, false, false, false, true, false, false, false, false, false, false, false, false})
+        ws.RejectRecord.ValidationTrailer = cobolPackFixed(&ws.WsValidationTrailer, []int{4, 76}, []bool{false, false})
         ws.ApplResult = 8
         cobolGenWrite("DALYREJS-FILE", &ws.RejectRecord, []int{350, 80}, []bool{false, false}, false, &ws.DalyrejsStatus, &cobolIoErr)
         if strings.TrimRight(cobolGroupStr(ws.DalyrejsStatus), " ") == strings.TrimRight("00", " ") {
@@ -1333,19 +1590,21 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR WRITING TO REJECTS FILE")
             cobolCopyStruct(&ws.DalyrejsStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f2700UpdateTcatbal = func() {
+    para_f2500WriteRejectRec = func() { cobolRunRange(11, 11) }
+    cobolParas[12] = func() int {
         ws.FdTranCatBalRecord.FdTranCatKey.FdTrancatAcctId = ws.CardXrefRecord.XrefAcctId
         ws.FdTranCatBalRecord.FdTranCatKey.FdTrancatTypeCd = ws.DalytranRecord.DalytranTypeCd
         ws.FdTranCatBalRecord.FdTranCatKey.FdTrancatCd = ws.DalytranRecord.DalytranCatCd
         ws.WsFlags.WsCreateTrancatRec = "N"
         cobolGenRead("TCATBAL-FILE", &ws.TranCatBalRecord, []int{11, 2, 4, 11, 22}, []bool{false, false, false, true, false}, &ws.FdTranCatBalRecord.FdTranCatKey, []int{11, 2, 4}, []bool{false, false, false}, false, &ws.TcatbalfStatus, &cobolIoErr)
         if cobolIoErr {
-            fmt.Println("TCATBAL record not found for key : ", ws.FdTranCatBalRecord.FdTranCatKey, ".. Creating.")
+            fmt.Println("TCATBAL record not found for key : ", cobolPackFixed(&ws.FdTranCatBalRecord.FdTranCatKey, []int{11, 2, 4}, []bool{false, false, false}), ".. Creating.")
             ws.WsFlags.WsCreateTrancatRec = "Y"
         }
         if strings.TrimRight(cobolGroupStr(ws.TcatbalfStatus), " ") == strings.TrimRight("00", " ") || cobolGroupStr(ws.TcatbalfStatus) == "23" {
@@ -1358,19 +1617,21 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR READING TRANSACTION BALANCE FILE")
             cobolCopyStruct(&ws.TcatbalfStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
         if strings.TrimRight(ws.WsFlags.WsCreateTrancatRec, " ") == strings.TrimRight("Y", " ") {
             para_f2700ACreateTcatbalRec()
-            if goback { return }
+            if goback { return -1 }
         } else {
             para_f2700BUpdateTcatbalRec()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f2700ACreateTcatbalRec = func() {
+    para_f2700UpdateTcatbal = func() { cobolRunRange(12, 12) }
+    cobolParas[13] = func() int {
         ws.TranCatBalRecord = TranCatBalRecord{}
         ws.TranCatBalRecord.TranCatKey.TrancatAcctId = ws.CardXrefRecord.XrefAcctId
         ws.TranCatBalRecord.TranCatKey.TrancatTypeCd = ws.DalytranRecord.DalytranTypeCd
@@ -1387,12 +1648,14 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR WRITING TRANSACTION BALANCE FILE")
             cobolCopyStruct(&ws.TcatbalfStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f2700BUpdateTcatbalRec = func() {
+    para_f2700ACreateTcatbalRec = func() { cobolRunRange(13, 13) }
+    cobolParas[14] = func() int {
         ws.TranCatBalRecord.TranCatBal = cToInt(cRatAdd(cRat(ws.TranCatBalRecord.TranCatBal, 2), cRat(ws.DalytranRecord.DalytranAmt, 2)), 2, false, 99999999999, &cobolSizeErr)
         cobolGenWrite("TCATBAL-FILE", &ws.TranCatBalRecord, []int{11, 2, 4, 11, 22}, []bool{false, false, false, true, false}, true, &ws.TcatbalfStatus, &cobolIoErr)
         if strings.TrimRight(cobolGroupStr(ws.TcatbalfStatus), " ") == strings.TrimRight("00", " ") {
@@ -1405,12 +1668,14 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR REWRITING TRANSACTION BALANCE FILE")
             cobolCopyStruct(&ws.TcatbalfStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f2800UpdateAccountRec = func() {
+    para_f2700BUpdateTcatbalRec = func() { cobolRunRange(14, 14) }
+    cobolParas[15] = func() int {
         ws.AccountRecord.AcctCurrBal = cToInt(cRatAdd(cRat(ws.AccountRecord.AcctCurrBal, 2), cRat(ws.DalytranRecord.DalytranAmt, 2)), 2, false, 999999999999, &cobolSizeErr)
         if ws.DalytranRecord.DalytranAmt >= 0 {
             ws.AccountRecord.AcctCurrCycCredit = cToInt(cRatAdd(cRat(ws.AccountRecord.AcctCurrCycCredit, 2), cRat(ws.DalytranRecord.DalytranAmt, 2)), 2, false, 999999999999, &cobolSizeErr)
@@ -1422,8 +1687,10 @@ func Executar_Cbtrn02c() {
             ws.WsValidationTrailer.WsValidationFailReason = 109
             ws.WsValidationTrailer.WsValidationFailReasonDesc = "ACCOUNT RECORD NOT FOUND"
         }
+        return -1
     }
-    para_f2900WriteTransactionFile = func() {
+    para_f2800UpdateAccountRec = func() { cobolRunRange(15, 15) }
+    cobolParas[16] = func() int {
         ws.ApplResult = 8
         cobolGenWrite("TRANSACT-FILE", &ws.TranRecord, []int{16, 2, 4, 10, 100, 11, 9, 50, 50, 10, 16, 26, 26, 20}, []bool{false, false, false, false, false, true, false, false, false, false, false, false, false, false}, false, &ws.TranfileStatus, &cobolIoErr)
         if strings.TrimRight(cobolGroupStr(ws.TranfileStatus), " ") == strings.TrimRight("00", " ") {
@@ -1436,12 +1703,14 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR WRITING TO TRANSACTION FILE")
             cobolCopyStruct(&ws.TranfileStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f9000DalytranClose = func() {
+    para_f2900WriteTransactionFile = func() { cobolRunRange(16, 16) }
+    cobolParas[17] = func() int {
         ws.ApplResult = 8
         cobolGenClose("DALYTRAN-FILE", &ws.DalytranStatus)
         if strings.TrimRight(cobolGroupStr(ws.DalytranStatus), " ") == strings.TrimRight("00", " ") {
@@ -1454,12 +1723,14 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR CLOSING DALYTRAN FILE")
             cobolCopyStruct(&ws.DalytranStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f9100TranfileClose = func() {
+    para_f9000DalytranClose = func() { cobolRunRange(17, 17) }
+    cobolParas[18] = func() int {
         ws.ApplResult = 8
         cobolGenClose("TRANSACT-FILE", &ws.TranfileStatus)
         if strings.TrimRight(cobolGroupStr(ws.TranfileStatus), " ") == strings.TrimRight("00", " ") {
@@ -1472,12 +1743,14 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR CLOSING TRANSACTION FILE")
             cobolCopyStruct(&ws.TranfileStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f9200XreffileClose = func() {
+    para_f9100TranfileClose = func() { cobolRunRange(18, 18) }
+    cobolParas[19] = func() int {
         ws.ApplResult = 8
         cobolGenClose("XREF-FILE", &ws.XreffileStatus)
         if strings.TrimRight(cobolGroupStr(ws.XreffileStatus), " ") == strings.TrimRight("00", " ") {
@@ -1490,12 +1763,14 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR CLOSING CROSS REF FILE")
             cobolCopyStruct(&ws.XreffileStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f9300DalyrejsClose = func() {
+    para_f9200XreffileClose = func() { cobolRunRange(19, 19) }
+    cobolParas[20] = func() int {
         ws.ApplResult = 8
         cobolGenClose("DALYREJS-FILE", &ws.DalyrejsStatus)
         if strings.TrimRight(cobolGroupStr(ws.DalyrejsStatus), " ") == strings.TrimRight("00", " ") {
@@ -1508,12 +1783,14 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR CLOSING DAILY REJECTS FILE")
             cobolCopyStruct(&ws.XreffileStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f9400AcctfileClose = func() {
+    para_f9300DalyrejsClose = func() { cobolRunRange(20, 20) }
+    cobolParas[21] = func() int {
         ws.ApplResult = 8
         cobolGenClose("ACCOUNT-FILE", &ws.AcctfileStatus)
         if strings.TrimRight(cobolGroupStr(ws.AcctfileStatus), " ") == strings.TrimRight("00", " ") {
@@ -1526,12 +1803,14 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR CLOSING ACCOUNT FILE")
             cobolCopyStruct(&ws.AcctfileStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f9500TcatbalfClose = func() {
+    para_f9400AcctfileClose = func() { cobolRunRange(21, 21) }
+    cobolParas[22] = func() int {
         ws.ApplResult = 8
         cobolGenClose("TCATBAL-FILE", &ws.TcatbalfStatus)
         if strings.TrimRight(cobolGroupStr(ws.TcatbalfStatus), " ") == strings.TrimRight("00", " ") {
@@ -1544,46 +1823,69 @@ func Executar_Cbtrn02c() {
             fmt.Println("ERROR CLOSING TRANSACTION BALANCE FILE")
             cobolCopyStruct(&ws.TcatbalfStatus, &ws.IoStatus)
             para_f9910DisplayIoStatus()
-            if goback { return }
+            if goback { return -1 }
             para_f9999AbendProgram()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_zGetDb2FormatTimestamp = func() {
+    para_f9500TcatbalfClose = func() { cobolRunRange(22, 22) }
+    cobolParas[23] = func() int {
         cobolFillCurrentDate(&ws.CobolTs, 0, 0, 0, 0, 0, 0, 0, 0)
         ws.Filler6.Db2Yyyy = ws.CobolTs.CobYyyy
+        ws.Db2FormatTs = cobolPackFixed(&ws.Filler6, []int{4, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 4}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false})
         ws.Filler6.Db2Mm = ws.CobolTs.CobMm
+        ws.Db2FormatTs = cobolPackFixed(&ws.Filler6, []int{4, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 4}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false})
         ws.Filler6.Db2Dd = ws.CobolTs.CobDd
+        ws.Db2FormatTs = cobolPackFixed(&ws.Filler6, []int{4, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 4}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false})
         ws.Filler6.Db2Hh = ws.CobolTs.CobHh
+        ws.Db2FormatTs = cobolPackFixed(&ws.Filler6, []int{4, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 4}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false})
         ws.Filler6.Db2Min = ws.CobolTs.CobMin
+        ws.Db2FormatTs = cobolPackFixed(&ws.Filler6, []int{4, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 4}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false})
         ws.Filler6.Db2Ss = ws.CobolTs.CobSs
+        ws.Db2FormatTs = cobolPackFixed(&ws.Filler6, []int{4, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 4}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false})
         ws.Filler6.Db2Mil = cobolNumval(ws.CobolTs.CobMil)
+        ws.Db2FormatTs = cobolPackFixed(&ws.Filler6, []int{4, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 4}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false})
         ws.Filler6.Db2Rest = "0000"
+        ws.Db2FormatTs = cobolPackFixed(&ws.Filler6, []int{4, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 4}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false})
         ws.Filler6.Db2Streep1 = "-"
+        ws.Db2FormatTs = cobolPackFixed(&ws.Filler6, []int{4, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 4}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false})
         ws.Filler6.Db2Streep2 = "-"
+        ws.Db2FormatTs = cobolPackFixed(&ws.Filler6, []int{4, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 4}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false})
         ws.Filler6.Db2Streep3 = "-"
+        ws.Db2FormatTs = cobolPackFixed(&ws.Filler6, []int{4, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 4}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false})
         ws.Filler6.Db2Dot1 = "."
+        ws.Db2FormatTs = cobolPackFixed(&ws.Filler6, []int{4, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 4}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false})
         ws.Filler6.Db2Dot2 = "."
+        ws.Db2FormatTs = cobolPackFixed(&ws.Filler6, []int{4, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 4}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false})
         ws.Filler6.Db2Dot3 = "."
+        ws.Db2FormatTs = cobolPackFixed(&ws.Filler6, []int{4, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 4}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false})
+        return -1
     }
-    para_f9999AbendProgram = func() {
+    para_zGetDb2FormatTimestamp = func() { cobolRunRange(23, 23) }
+    cobolParas[24] = func() int {
         fmt.Println("ABENDING PROGRAM")
         ws.Timing = 0
         ws.Abcode = 999
         cobolCall("CEE3ABD", nil, &ws.Timing)
+        return -1
     }
-    para_f9910DisplayIoStatus = func() {
+    para_f9999AbendProgram = func() { cobolRunRange(24, 24) }
+    cobolParas[25] = func() int {
         if !cobolIsNumeric(ws.IoStatus) || strings.TrimRight(ws.IoStatus.IoStat1, " ") == strings.TrimRight("9", " ") {
             cobolSetSubstr(&ws.IoStatus04, 1, 1, fmt.Sprint(ws.IoStatus.IoStat1))
             ws.TwoBytesBinary = 0
             ws.TwoBytesAlpha.TwoBytesRight = ws.IoStatus.IoStat2
             ws.IoStatus04.IoStatus0403 = ws.TwoBytesBinary
-            fmt.Println("FILE STATUS IS: NNNN", ws.IoStatus04)
+            fmt.Println("FILE STATUS IS: NNNN", cobolPackFixed(&ws.IoStatus04, []int{1, 3}, []bool{false, false}))
         } else {
-            cobolSetSubstr(&ws.IoStatus04, 3, 2, fmt.Sprint(ws.IoStatus))
-            fmt.Println("FILE STATUS IS: NNNN", ws.IoStatus04)
+            cobolUnpackFixed("0000", &ws.IoStatus04, []int{1, 3}, []bool{false, false})
+            cobolSetSubstr(&ws.IoStatus04, 3, 2, cobolPackFixed(&ws.IoStatus, []int{1, 1}, []bool{false, false}))
+            fmt.Println("FILE STATUS IS: NNNN", cobolPackFixed(&ws.IoStatus04, []int{1, 3}, []bool{false, false}))
         }
+        return -1
     }
+    para_f9910DisplayIoStatus = func() { cobolRunRange(25, 25) }
     fmt.Println("START OF EXECUTION OF PROGRAM CBTRN02C")
     para_f0000DalytranOpen()
     if goback { return }

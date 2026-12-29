@@ -540,8 +540,27 @@ func cobolDliDispatch(args ...interface{}) {
 }
 func init() { cobolRegister("CBLTDLI", cobolDliDispatch) }
 
+func cobolAbend(code int, msg string) {
+    exitCode := code
+    if exitCode <= 0 || exitCode > 125 {
+        exitCode = 1
+    }
+    fmt.Fprintln(os.Stderr, fmt.Sprintf("[COBOL ABEND %d] %s", code, msg))
+    os.Exit(exitCode)
+}
 func cobolCall(mod string, args ...interface{}) {
-    fn, ok := cobolRegistry[strings.ToUpper(mod)]
+    up := strings.ToUpper(mod)
+    if up == "CEE3ABD" || up == "ILBOABN0" {
+        code := 1
+        for _, a := range args {
+            if p, ok := a.(*int64); ok && p != nil && *p > 0 {
+                code = int(*p)
+                break
+            }
+        }
+        cobolAbend(code, up + " called")
+    }
+    fn, ok := cobolRegistry[up]
     if !ok { return }
     fn(args...)
 }
@@ -710,13 +729,18 @@ func cobolGenOpen(fileName, dd, mode string, isIndexed, isRandom bool, pkOff, pk
         pkMap: map[string]int{}, akMap: map[string][]int{}, lastIdx: -1,
     }
     path := os.Getenv("COBOL_DD_" + strings.ToUpper(dd))
-    if (mode == "INPUT" || mode == "I-O") && path != "" {
+    if mode == "INPUT" || mode == "I-O" {
+        if path == "" {
+            cobolSetFileStatus(statusPtr, "35")
+            cobolGenFiles[fileName] = gf
+            return
+        }
         if raw, err := os.ReadFile(path); err == nil {
             for _, ln := range strings.Split(strings.ReplaceAll(string(raw), string([]byte{13, 10}), string([]byte{10})), string([]byte{10})) {
                 if ln != "" { gf.rows = append(gf.rows, ln) }
             }
             cobolRebuildGenIdx(gf)
-        } else if mode == "INPUT" {
+        } else {
             cobolSetFileStatus(statusPtr, "35")
             cobolGenFiles[fileName] = gf
             return

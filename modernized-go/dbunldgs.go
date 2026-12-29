@@ -184,7 +184,10 @@ func cPow10(s int) *big.Int {
     return p
 }
 func cRat(val int64, scale int) *big.Rat {
-    if scale <= 0 { return new(big.Rat).SetInt64(val) }
+    if scale == 0 { return new(big.Rat).SetInt64(val) }
+    if scale < 0 {
+        return new(big.Rat).SetInt(new(big.Int).Mul(big.NewInt(val), cPow10(-scale)))
+    }
     return new(big.Rat).SetFrac(big.NewInt(val), cPow10(scale))
 }
 func cRatLit(lit string) *big.Rat {
@@ -201,7 +204,12 @@ func cRatDiv(a, b *big.Rat) *big.Rat {
 }
 func cRatNeg(a *big.Rat) *big.Rat { return new(big.Rat).Neg(a) }
 func cToInt(r *big.Rat, targetScale int, rounded bool, maxAbs int64, sizeErr *bool) int64 {
-    scaled := new(big.Rat).Mul(r, new(big.Rat).SetInt(cPow10(targetScale)))
+    var scaled *big.Rat
+    if targetScale >= 0 {
+        scaled = new(big.Rat).Mul(r, new(big.Rat).SetInt(cPow10(targetScale)))
+    } else {
+        scaled = new(big.Rat).Quo(r, new(big.Rat).SetInt(cPow10(-targetScale)))
+    }
     num := new(big.Int).Set(scaled.Num())
     den := new(big.Int).Set(scaled.Denom())
     q, rem := new(big.Int), new(big.Int)
@@ -229,6 +237,15 @@ func cRescale(val int64, fromScale, toScale int) int64 {
     if fromScale == toScale { return val }
     var dummy bool
     return cToInt(cRat(val, fromScale), toScale, false, 0, &dummy)
+}
+func cAssignRat(dst *int64, r *big.Rat, targetScale int, rounded bool, maxAbs int64, sizeErr *bool) {
+    var err bool
+    v := cToInt(r, targetScale, rounded, maxAbs, &err)
+    if err {
+        *sizeErr = true
+        return
+    }
+    *dst = v
 }
 func cAssignInt(dst *int64, newVal int64, maxAbs int64, sizeErr *bool) {
     if maxAbs > 0 && (newVal > maxAbs || newVal < -maxAbs) {
@@ -410,9 +427,9 @@ func cobolDliDispatch(args ...interface{}) {
     st := imsGetState(dbName)
 
     setPcb := func(lvl, status, seg string) {
-        if pcbLeaves[1].CanSet() { pcbLeaves[1].SetString(lvl) }
-        if pcbLeaves[2].CanSet() { pcbLeaves[2].SetString(status) }
-        if pcbLeaves[4].CanSet() { pcbLeaves[4].SetString(seg) }
+        if len(pcbLeaves) > 1 && pcbLeaves[1].CanSet() && pcbLeaves[1].Kind() == reflect.String { pcbLeaves[1].SetString(lvl) }
+        if len(pcbLeaves) > 2 && pcbLeaves[2].CanSet() && pcbLeaves[2].Kind() == reflect.String { pcbLeaves[2].SetString(status) }
+        if len(pcbLeaves) > 5 && pcbLeaves[5].CanSet() && pcbLeaves[5].Kind() == reflect.String { pcbLeaves[5].SetString(seg) }
     }
     var ssas []string
     for _, a := range args[3:] {
@@ -450,7 +467,7 @@ func cobolDliDispatch(args ...interface{}) {
         segOut = seg
         setPcb(fmt.Sprintf("%02d", len(ssas)), "  ", segOut)
 
-    case "GU":
+    case "GU", "GHU":
         nd := imsFindChain(st.root, ssas)
         if nd == nil {
             st.cursor = nil
@@ -464,7 +481,7 @@ func cobolDliDispatch(args ...interface{}) {
             setPcb(fmt.Sprintf("%02d", len(ssas)), "  ", segOut)
         }
 
-    case "GNP":
+    case "GNP", "GHNP":
         if st.parentAnchor == nil { statusOut = "GP"; setPcb("00", "GP", ""); break }
         var list []*imsNode
         imsPreOrder(st.parentAnchor, &list)
@@ -490,7 +507,7 @@ func cobolDliDispatch(args ...interface{}) {
             setPcb("02", "  ", segOut)
         }
 
-    case "GN":
+    case "GN", "GHN":
         var list []*imsNode
         imsPreOrder(st.root, &list)
         startIdx := 0
@@ -538,10 +555,49 @@ func cobolDliDispatch(args ...interface{}) {
     }
     imsTraceLog = append(imsTraceLog, fmt.Sprintf("[TRACE DLI] op=%-4s ssa=%v -> status=%q seg=%s", op, ssas, statusOut, segOut))
 }
+func cobolExecDli(op, dbName string, ioPtr interface{}, dibstatPtr *string, ssas ...string) {
+    upOp := strings.ToUpper(strings.TrimSpace(op))
+    if upOp == "CHKP" || upOp == "SYNC" || upOp == "XRST" {
+        if dibstatPtr != nil { *dibstatPtr = "  " }
+        return
+    }
+    if dbName == "" { dbName = "BANKDB" }
+    pcb := struct{ Db, Lvl, St, Proc, Seg string }{Db: dbName}
+    fn := upOp
+    if fn == "GHU" { fn = "GU" }
+    if fn == "GHN" { fn = "GN" }
+    if fn == "GHNP" { fn = "GNP" }
+    args := []interface{}{&fn, &pcb, ioPtr}
+    for i := range ssas {
+        s := ssas[i]
+        args = append(args, &s)
+    }
+    cobolDliDispatch(args...)
+    if dibstatPtr != nil { *dibstatPtr = pcb.St }
+}
 func init() { cobolRegister("CBLTDLI", cobolDliDispatch) }
 
+func cobolAbend(code int, msg string) {
+    exitCode := code
+    if exitCode <= 0 || exitCode > 125 {
+        exitCode = 1
+    }
+    fmt.Fprintln(os.Stderr, fmt.Sprintf("[COBOL ABEND %d] %s", code, msg))
+    os.Exit(exitCode)
+}
 func cobolCall(mod string, args ...interface{}) {
-    fn, ok := cobolRegistry[strings.ToUpper(mod)]
+    up := strings.ToUpper(mod)
+    if up == "CEE3ABD" || up == "ILBOABN0" {
+        code := 1
+        for _, a := range args {
+            if p, ok := a.(*int64); ok && p != nil && *p > 0 {
+                code = int(*p)
+                break
+            }
+        }
+        cobolAbend(code, up + " called")
+    }
+    fn, ok := cobolRegistry[up]
     if !ok { return }
     fn(args...)
 }
@@ -611,34 +667,103 @@ func cobolFormatZoned(val int64, width int, signed bool) string {
     }
     return s
 }
-func cobolUnpackFixed(line string, dstPtr interface{}, widths []int, signed []bool) {
+func cobolParseBinary(b []byte, signed bool) int64 {
+    if len(b) == 0 { return 0 }
+    var u uint64
+    for _, by := range b { u = (u << 8) | uint64(by) }
+    if signed && (b[0]&0x80) != 0 {
+        switch len(b) {
+        case 2:
+            return int64(int16(uint16(u)))
+        case 4:
+            return int64(int32(uint32(u)))
+        default:
+            return int64(u)
+        }
+    }
+    return int64(u)
+}
+func cobolFormatBinary(val int64, w int) []byte {
+    if w <= 0 { return nil }
+    out := make([]byte, w)
+    u := uint64(val)
+    for i := w - 1; i >= 0; i-- {
+        out[i] = byte(u & 0xFF)
+        u >>= 8
+    }
+    return out
+}
+func cobolParsePacked(b []byte) int64 {
+    if len(b) == 0 { return 0 }
+    var v int64
+    for i := 0; i < len(b)-1; i++ {
+        v = v*10 + int64((b[i]>>4)&0x0F)
+        v = v*10 + int64(b[i]&0x0F)
+    }
+    last := b[len(b)-1]
+    v = v*10 + int64((last>>4)&0x0F)
+    if (last & 0x0F) == 0x0D { v = -v }
+    return v
+}
+func cobolFormatPacked(val int64, w int, signed bool) []byte {
+    if w <= 0 { return nil }
+    neg := val < 0
+    av := val
+    if av < 0 { av = -av }
+    out := make([]byte, w)
+    var nib byte = 0x0F
+    if signed {
+        if neg { nib = 0x0D } else { nib = 0x0C }
+    }
+    out[w-1] = byte((av%10)<<4) | nib
+    av /= 10
+    for i := w - 2; i >= 0; i-- {
+        lo := byte(av % 10); av /= 10
+        hi := byte(av % 10); av /= 10
+        out[i] = (hi << 4) | lo
+    }
+    return out
+}
+func cobolUnpackFixedEx(line string, dstPtr interface{}, widths []int, signed []bool, usages []string) {
     var leaves []reflect.Value
     collectLeafVals(reflect.ValueOf(dstPtr), &leaves)
     pos := 0
     for i := 0; i < len(leaves) && i < len(widths); i++ {
         w := widths[i]
         if w <= 0 { continue }
+        usg := "D"
+        if i < len(usages) && usages[i] != "" { usg = usages[i] }
+        sig := false
+        if i < len(signed) { sig = signed[i] }
         chunk := ""
         if pos < len(line) {
             end := pos + w
             if end > len(line) {
-                chunk = line[pos:] + strings.Repeat(" ", end-len(line))
+                padCh := " "
+                if usg != "D" { padCh = string([]byte{0}) }
+                chunk = line[pos:] + strings.Repeat(padCh, end-len(line))
             } else {
                 chunk = line[pos:end]
             }
         } else {
-            chunk = strings.Repeat(" ", w)
+            if usg != "D" { chunk = strings.Repeat(string([]byte{0}), w) } else { chunk = strings.Repeat(" ", w) }
         }
         pos += w
         if !leaves[i].CanSet() { continue }
         if leaves[i].Kind() == reflect.Int64 {
-            leaves[i].SetInt(cobolParseZoned(chunk))
+            if usg == "B" {
+                leaves[i].SetInt(cobolParseBinary([]byte(chunk), sig))
+            } else if usg == "P" {
+                leaves[i].SetInt(cobolParsePacked([]byte(chunk)))
+            } else {
+                leaves[i].SetInt(cobolParseZoned(chunk))
+            }
         } else if leaves[i].Kind() == reflect.String {
             leaves[i].SetString(chunk)
         }
     }
 }
-func cobolPackFixed(srcPtr interface{}, widths []int, signed []bool) string {
+func cobolPackFixedEx(srcPtr interface{}, widths []int, signed []bool, usages []string) string {
     var leaves []reflect.Value
     collectLeafVals(reflect.ValueOf(srcPtr), &leaves)
     var sb strings.Builder
@@ -647,14 +772,28 @@ func cobolPackFixed(srcPtr interface{}, widths []int, signed []bool) string {
         if w <= 0 { continue }
         sig := false
         if i < len(signed) { sig = signed[i] }
+        usg := "D"
+        if i < len(usages) && usages[i] != "" { usg = usages[i] }
         if leaves[i].Kind() == reflect.Int64 {
-            sb.WriteString(cobolFormatZoned(leaves[i].Int(), w, sig))
+            if usg == "B" {
+                sb.Write(cobolFormatBinary(leaves[i].Int(), w))
+            } else if usg == "P" {
+                sb.Write(cobolFormatPacked(leaves[i].Int(), w, sig))
+            } else {
+                sb.WriteString(cobolFormatZoned(leaves[i].Int(), w, sig))
+            }
         } else if leaves[i].Kind() == reflect.String {
             s := leaves[i].String()
             if len(s) >= w { sb.WriteString(s[:w]) } else { sb.WriteString(s + strings.Repeat(" ", w-len(s))) }
         }
     }
     return sb.String()
+}
+func cobolUnpackFixed(line string, dstPtr interface{}, widths []int, signed []bool) {
+    cobolUnpackFixedEx(line, dstPtr, widths, signed, nil)
+}
+func cobolPackFixed(srcPtr interface{}, widths []int, signed []bool) string {
+    return cobolPackFixedEx(srcPtr, widths, signed, nil)
 }
 func cobolSetFileStatus(stPtr interface{}, code string) {
     if stPtr == nil { return }
@@ -678,21 +817,53 @@ type cobolGenFile struct {
     akOff     int
     akLen     int
     rows      []string
+    usages    []string
+    pkOrder   []int
     pkMap     map[string]int
     akMap     map[string][]int
     cursor    int
     lastIdx   int
+    outFile   *os.File
 }
 var cobolGenFiles = map[string]*cobolGenFile{}
+
+func cobolGenSetUsages(fileName string, usages []string) {
+    if gf, ok := cobolGenFiles[fileName]; ok {
+        gf.usages = usages
+    }
+}
 
 func cobolSliceKey(line string, off, length int) string {
     if length <= 0 || off+length > len(line) { return "" }
     return line[off : off+length]
 }
+func cobolResolveOutPath(gf *cobolGenFile) string {
+    outPath := os.Getenv("COBOL_OUT_" + strings.ToUpper(gf.dd))
+    if outPath == "" && (gf.mode == "OUTPUT" || gf.mode == "EXTEND") {
+        outPath = os.Getenv("COBOL_DD_" + strings.ToUpper(gf.dd))
+    }
+    return outPath
+}
+func cobolFlushGenFile(gf *cobolGenFile) {
+    if gf.mode != "OUTPUT" && gf.mode != "I-O" && gf.mode != "EXTEND" {
+        return
+    }
+    outPath := cobolResolveOutPath(gf)
+    if outPath == "" {
+        return
+    }
+    if len(gf.rows) == 0 {
+        _ = os.WriteFile(outPath, []byte{}, 0644)
+        return
+    }
+    _ = os.WriteFile(outPath, []byte(strings.Join(gf.rows, string([]byte{10}))+string([]byte{10})), 0644)
+}
 func cobolRebuildGenIdx(gf *cobolGenFile) {
     gf.pkMap = map[string]int{}
     gf.akMap = map[string][]int{}
+    gf.pkOrder = gf.pkOrder[:0]
     for i, r := range gf.rows {
+        gf.pkOrder = append(gf.pkOrder, i)
         if gf.pkLen > 0 {
             pk := cobolSliceKey(r, gf.pkOff, gf.pkLen)
             gf.pkMap[pk] = i
@@ -702,6 +873,13 @@ func cobolRebuildGenIdx(gf *cobolGenFile) {
             gf.akMap[ak] = append(gf.akMap[ak], i)
         }
     }
+    if gf.isIndexed && gf.pkLen > 0 {
+        sort.SliceStable(gf.pkOrder, func(a, b int) bool {
+            ka := cobolSliceKey(gf.rows[gf.pkOrder[a]], gf.pkOff, gf.pkLen)
+            kb := cobolSliceKey(gf.rows[gf.pkOrder[b]], gf.pkOff, gf.pkLen)
+            return ka < kb
+        })
+    }
 }
 func cobolGenOpen(fileName, dd, mode string, isIndexed, isRandom bool, pkOff, pkLen, akOff, akLen int, statusPtr interface{}) {
     gf := &cobolGenFile{
@@ -710,16 +888,45 @@ func cobolGenOpen(fileName, dd, mode string, isIndexed, isRandom bool, pkOff, pk
         pkMap: map[string]int{}, akMap: map[string][]int{}, lastIdx: -1,
     }
     path := os.Getenv("COBOL_DD_" + strings.ToUpper(dd))
-    if (mode == "INPUT" || mode == "I-O") && path != "" {
+    if mode == "INPUT" || mode == "I-O" {
+        if path == "" {
+            cobolSetFileStatus(statusPtr, "35")
+            cobolGenFiles[fileName] = gf
+            return
+        }
         if raw, err := os.ReadFile(path); err == nil {
             for _, ln := range strings.Split(strings.ReplaceAll(string(raw), string([]byte{13, 10}), string([]byte{10})), string([]byte{10})) {
                 if ln != "" { gf.rows = append(gf.rows, ln) }
             }
             cobolRebuildGenIdx(gf)
-        } else if mode == "INPUT" {
+        } else {
             cobolSetFileStatus(statusPtr, "35")
             cobolGenFiles[fileName] = gf
             return
+        }
+    } else if mode == "EXTEND" {
+        if path != "" {
+            if raw, err := os.ReadFile(path); err == nil {
+                for _, ln := range strings.Split(strings.ReplaceAll(string(raw), string([]byte{13, 10}), string([]byte{10})), string([]byte{10})) {
+                    if ln != "" { gf.rows = append(gf.rows, ln) }
+                }
+                cobolRebuildGenIdx(gf)
+            }
+        }
+        if outPath := cobolResolveOutPath(gf); outPath != "" && !gf.isIndexed {
+            if f, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
+                gf.outFile = f
+            }
+        } else {
+            cobolFlushGenFile(gf)
+        }
+    } else if mode == "OUTPUT" {
+        if outPath := cobolResolveOutPath(gf); outPath != "" && !gf.isIndexed {
+            if f, err := os.Create(outPath); err == nil {
+                gf.outFile = f
+            }
+        } else {
+            cobolFlushGenFile(gf)
         }
     }
     cobolGenFiles[fileName] = gf
@@ -728,12 +935,11 @@ func cobolGenOpen(fileName, dd, mode string, isIndexed, isRandom bool, pkOff, pk
 func cobolGenClose(fileName string, statusPtr interface{}) {
     gf, ok := cobolGenFiles[fileName]
     if !ok { cobolSetFileStatus(statusPtr, "00"); return }
-    if gf.mode == "OUTPUT" || gf.mode == "I-O" {
-        outPath := os.Getenv("COBOL_OUT_" + strings.ToUpper(gf.dd))
-        if outPath == "" && gf.mode == "OUTPUT" { outPath = os.Getenv("COBOL_DD_" + strings.ToUpper(gf.dd)) }
-        if outPath != "" {
-            _ = os.WriteFile(outPath, []byte(strings.Join(gf.rows, string([]byte{10}))+string([]byte{10})), 0644)
-        }
+    if gf.outFile != nil {
+        _ = gf.outFile.Close()
+        gf.outFile = nil
+    } else {
+        cobolFlushGenFile(gf)
     }
     cobolSetFileStatus(statusPtr, "00")
 }
@@ -753,15 +959,25 @@ func cobolGenRead(fileName string, dstPtr interface{}, widths []int, signed []bo
             cobolSetFileStatus(statusPtr, "23"); *ioErr = true; return
         }
         gf.lastIdx = idx
-        cobolUnpackFixed(gf.rows[idx], dstPtr, widths, signed)
+        for pos, rIdx := range gf.pkOrder {
+            if rIdx == idx {
+                gf.cursor = pos + 1
+                break
+            }
+        }
+        cobolUnpackFixedEx(gf.rows[idx], dstPtr, widths, signed, gf.usages)
         cobolSetFileStatus(statusPtr, "00")
         return
     }
     if gf.cursor >= len(gf.rows) {
         cobolSetFileStatus(statusPtr, "10"); *ioErr = true; return
     }
-    gf.lastIdx = gf.cursor
-    cobolUnpackFixed(gf.rows[gf.cursor], dstPtr, widths, signed)
+    physIdx := gf.cursor
+    if gf.isIndexed && gf.pkLen > 0 && len(gf.pkOrder) == len(gf.rows) {
+        physIdx = gf.pkOrder[gf.cursor]
+    }
+    gf.lastIdx = physIdx
+    cobolUnpackFixedEx(gf.rows[physIdx], dstPtr, widths, signed, gf.usages)
     gf.cursor++
     cobolSetFileStatus(statusPtr, "00")
 }
@@ -769,13 +985,14 @@ func cobolGenWrite(fileName string, srcPtr interface{}, widths []int, signed []b
     gf, ok := cobolGenFiles[fileName]
     if !ok { cobolSetFileStatus(statusPtr, "48"); *ioErr = true; return }
     *ioErr = false
-    rec := cobolPackFixed(srcPtr, widths, signed)
+    rec := cobolPackFixedEx(srcPtr, widths, signed, gf.usages)
     if gf.isIndexed && gf.pkLen > 0 {
         pk := cobolSliceKey(rec, gf.pkOff, gf.pkLen)
         if isRewrite {
             if idx, exists := gf.pkMap[pk]; exists {
                 gf.rows[idx] = rec
                 cobolRebuildGenIdx(gf)
+                cobolFlushGenFile(gf)
                 cobolSetFileStatus(statusPtr, "00")
                 return
             }
@@ -786,10 +1003,16 @@ func cobolGenWrite(fileName string, srcPtr interface{}, widths []int, signed []b
         }
         gf.rows = append(gf.rows, rec)
         cobolRebuildGenIdx(gf)
+        cobolFlushGenFile(gf)
         cobolSetFileStatus(statusPtr, "00")
         return
     }
     gf.rows = append(gf.rows, rec)
+    if gf.outFile != nil {
+        _, _ = gf.outFile.WriteString(rec + string([]byte{10}))
+    } else {
+        cobolFlushGenFile(gf)
+    }
     cobolSetFileStatus(statusPtr, "00")
 }
 
@@ -1068,9 +1291,8 @@ func Executar_Dbunldgs(pautbpcb *Pautbpcb, pasflpcb *Pasflpcb, padflpcb *Padflpc
     goback := false; _ = goback
     cobolSizeErr := false; _ = cobolSizeErr
     cobolIoErr := false; _ = cobolIoErr
-    var para_mainPara, para_padflpcb, para_f1000Initialize, para_f1000Exit, para_f2000FindNextAuthSummary, para_f2000Exit, para_f3000FindNextAuthDtl, para_f3000Exit, para_f3100InsertParentSegGsam, para_f3100Exit, para_f3200InsertChildSegGsam, para_f3200Exit, para_f4000FileClose, para_f4000Exit, para_f9999Abend, para_f9999Exit func()
+    var para_mainPara, para_f1000Initialize, para_f1000Exit, para_f2000FindNextAuthSummary, para_f2000Exit, para_f3000FindNextAuthDtl, para_f3000Exit, para_f3100InsertParentSegGsam, para_f3100Exit, para_f3200InsertChildSegGsam, para_f3200Exit, para_f4000FileClose, para_f4000Exit, para_f9999Abend, para_f9999Exit func()
     _ = para_mainPara
-    _ = para_padflpcb
     _ = para_f1000Initialize
     _ = para_f1000Exit
     _ = para_f2000FindNextAuthSummary
@@ -1085,66 +1307,92 @@ func Executar_Dbunldgs(pautbpcb *Pautbpcb, pasflpcb *Pasflpcb, padflpcb *Padflpc
     _ = para_f4000Exit
     _ = para_f9999Abend
     _ = para_f9999Exit
-    para_mainPara = func() {
-        // ENTRY 'DLITCBL'                 USING PAUTBPCB PASFLPCB
+    cobolParas := make([]func() int, 15)
+    var cobolRunRange func(startPC, stopAfterPC int)
+    cobolRunRange = func(startPC, stopAfterPC int) {
+        for pc := startPC; pc >= 0 && pc < len(cobolParas) && !goback; {
+            next := cobolParas[pc]()
+            if goback { return }
+            if next >= 0 { pc = next; continue }
+            if pc == stopAfterPC { return }
+            pc++
+        }
     }
-    para_padflpcb = func() {
-        para_f1000Initialize()
-        if goback { return }
-        para_f2000FindNextAuthSummary()
-        if goback { return }
-        para_f4000FileClose()
-        if goback { return }
-        goback = true; return
+    _ = cobolRunRange
+    cobolParas[0] = func() int {
+        // ENTRY 'DLITCBL'                 USING PAUTBPCB PASFLPCB PADFLPCB
+        cobolRunRange(1, 2)
+        if goback { return -1 }
+        for !(strings.TrimRight(ws.WsVariables.WsEndOfRootSeg, " ") == strings.TrimRight("Y", " ")) {
+            cobolRunRange(3, 4)
+            if goback { return -1 }
+        }
+        cobolRunRange(11, 12)
+        if goback { return -1 }
+        goback = true; return -1
+        return -1
     }
-    para_f1000Initialize = func() {
+    para_mainPara = func() { cobolRunRange(0, 0) }
+    cobolParas[1] = func() int {
         ws.WsVariables.CurrentDate = cobolNumval(time.Now().Format("060102"))
         ws.WsVariables.CurrentYyddd = cobolNumval(fmt.Sprintf("%02d%03d", time.Now().Year()%100, time.Now().YearDay()))
         fmt.Println("STARTING PROGRAM DBUNLDGS::")
         fmt.Println("*-------------------------------------*")
         fmt.Println("TODAYS DATE            :", ws.WsVariables.CurrentDate)
         fmt.Println(" ")
+        return -1
     }
-    para_f1000Exit = func() {
+    para_f1000Initialize = func() { cobolRunRange(1, 1) }
+    cobolParas[2] = func() int {
+        return -1
     }
-    para_f2000FindNextAuthSummary = func() {
+    para_f1000Exit = func() { cobolRunRange(2, 2) }
+    cobolParas[3] = func() int {
         pautbpcb.PautPcbStatus = ""
         cobolCall("CBLTDLI", &ws.FuncCodes.FuncGn, &pautbpcb, &ws.PendingAuthSummary, &ws.RootUnqualSsa)
         if strings.TrimRight(pautbpcb.PautPcbStatus, " ") == strings.TrimRight("", " ") {
             ws.WsVariables.WsNoSumryRead = cToInt(cRatAdd(cRat(ws.WsVariables.WsNoSumryRead, 0), cRatLit("1")), 0, false, 99999999, &cobolSizeErr)
             ws.WsVariables.WsAuthSmryProcCnt = cToInt(cRatAdd(cRat(ws.WsVariables.WsAuthSmryProcCnt, 0), cRatLit("1")), 0, false, 99999999, &cobolSizeErr)
-            ws.Opfil1Rec = fmt.Sprint(ws.PendingAuthSummary)
+            ws.Opfil1Rec = cobolPackFixedEx(&ws.PendingAuthSummary, []int{6, 9, 1, 2, 2, 2, 2, 2, 6, 6, 6, 6, 2, 2, 6, 6, 34}, []bool{true, false, false, false, false, false, false, false, true, true, true, true, true, true, true, true, false}, []string{"P", "D", "D", "D", "D", "D", "D", "D", "P", "P", "P", "P", "B", "B", "P", "P", "D"})
             ws.Opfil2Rec.RootSegKey = 0
             ws.Opfil2Rec.ChildSegRec = ""
             ws.Opfil2Rec.RootSegKey = ws.PendingAuthSummary.PaAcctId
             if cobolIsNumeric(ws.PendingAuthSummary.PaAcctId) {
-                para_f3100InsertParentSegGsam()
-                if goback { return }
+                cobolRunRange(7, 8)
+                if goback { return -1 }
                 ws.WsVariables.WsEndOfChildSeg = ""
-                para_f3000FindNextAuthDtl()
-                if goback { return }
+                for !(strings.TrimRight(ws.WsVariables.WsEndOfChildSeg, " ") == strings.TrimRight("Y", " ")) {
+                    cobolRunRange(5, 6)
+                    if goback { return -1 }
+                }
             }
         }
         if strings.TrimRight(pautbpcb.PautPcbStatus, " ") == strings.TrimRight("GB", " ") {
+            ws.WsVariables.WsEndOfAuthdbFlag = "Y"
             ws.WsVariables.WsEndOfRootSeg = "Y"
         }
         if strings.TrimRight(pautbpcb.PautPcbStatus, " ") != strings.TrimRight("", " ") && strings.TrimRight(pautbpcb.PautPcbStatus, " ") != strings.TrimRight("GB", " ") {
             fmt.Println("AUTH SUM  GN FAILED  :", pautbpcb.PautPcbStatus)
             fmt.Println("KEY FEEDBACK AREA    :", pautbpcb.PautKeyfb)
             para_f9999Abend()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f2000Exit = func() {
+    para_f2000FindNextAuthSummary = func() { cobolRunRange(3, 3) }
+    cobolParas[4] = func() int {
+        return -1
     }
-    para_f3000FindNextAuthDtl = func() {
+    para_f2000Exit = func() { cobolRunRange(4, 4) }
+    cobolParas[5] = func() int {
         cobolCall("CBLTDLI", &ws.FuncCodes.FuncGnp, &pautbpcb, &ws.PendingAuthDetails, &ws.ChildUnqualSsa)
         if strings.TrimRight(pautbpcb.PautPcbStatus, " ") == strings.TrimRight("", " ") {
+            ws.WsVariables.WsMoreAuthsFlag = "Y"
             ws.WsVariables.WsNoSumryRead = cToInt(cRatAdd(cRat(ws.WsVariables.WsNoSumryRead, 0), cRatLit("1")), 0, false, 99999999, &cobolSizeErr)
             ws.WsVariables.WsAuthSmryProcCnt = cToInt(cRatAdd(cRat(ws.WsVariables.WsAuthSmryProcCnt, 0), cRatLit("1")), 0, false, 99999999, &cobolSizeErr)
-            ws.Opfil2Rec.ChildSegRec = fmt.Sprint(ws.PendingAuthDetails)
-            para_f3200InsertChildSegGsam()
-            if goback { return }
+            ws.Opfil2Rec.ChildSegRec = cobolPackFixedEx(&ws.PendingAuthDetails, []int{3, 5, 6, 6, 16, 4, 4, 6, 6, 6, 2, 4, 6, 7, 7, 4, 3, 2, 15, 22, 13, 2, 9, 15, 1, 1, 8, 17}, []bool{true, true, false, false, false, false, false, false, false, false, false, false, false, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false}, []string{"P", "P", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "P", "P", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D"})
+            cobolRunRange(9, 10)
+            if goback { return -1 }
         }
         if strings.TrimRight(pautbpcb.PautPcbStatus, " ") == strings.TrimRight("GE", " ") {
             ws.WsVariables.WsEndOfChildSeg = "Y"
@@ -1154,47 +1402,67 @@ func Executar_Dbunldgs(pautbpcb *Pautbpcb, pasflpcb *Pasflpcb, padflpcb *Padflpc
             fmt.Println("GNP CALL FAILED  :", pautbpcb.PautPcbStatus)
             fmt.Println("KFB AREA IN CHILD:", pautbpcb.PautKeyfb)
             para_f9999Abend()
-            if goback { return }
+            if goback { return -1 }
         }
         pautbpcb.PautPcbStatus = ""
+        return -1
     }
-    para_f3000Exit = func() {
+    para_f3000FindNextAuthDtl = func() { cobolRunRange(5, 5) }
+    cobolParas[6] = func() int {
+        return -1
     }
-    para_f3100InsertParentSegGsam = func() {
+    para_f3000Exit = func() { cobolRunRange(6, 6) }
+    cobolParas[7] = func() int {
         cobolCall("CBLTDLI", &ws.FuncCodes.FuncIsrt, &pasflpcb, &ws.PendingAuthSummary)
         if strings.TrimRight(pasflpcb.PasflPcbStatus, " ") != strings.TrimRight("", " ") {
             fmt.Println("GSAM PARENT FAIL :", pasflpcb.PasflPcbStatus)
             fmt.Println("KFB AREA IN GSAM:", pasflpcb.PasflKeyfb)
             para_f9999Abend()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f3100Exit = func() {
+    para_f3100InsertParentSegGsam = func() { cobolRunRange(7, 7) }
+    cobolParas[8] = func() int {
+        return -1
     }
-    para_f3200InsertChildSegGsam = func() {
+    para_f3100Exit = func() { cobolRunRange(8, 8) }
+    cobolParas[9] = func() int {
         cobolCall("CBLTDLI", &ws.FuncCodes.FuncIsrt, &padflpcb, &ws.PendingAuthDetails)
         if strings.TrimRight(padflpcb.PadflPcbStatus, " ") != strings.TrimRight("", " ") {
             fmt.Println("GSAM PARENT FAIL :", padflpcb.PadflPcbStatus)
             fmt.Println("KFB AREA IN GSAM:", padflpcb.PadflKeyfb)
             para_f9999Abend()
-            if goback { return }
+            if goback { return -1 }
         }
+        return -1
     }
-    para_f3200Exit = func() {
+    para_f3200InsertChildSegGsam = func() { cobolRunRange(9, 9) }
+    cobolParas[10] = func() int {
+        return -1
     }
-    para_f4000FileClose = func() {
+    para_f3200Exit = func() { cobolRunRange(10, 10) }
+    cobolParas[11] = func() int {
         fmt.Println("CLOSING THE FILE")
+        return -1
     }
-    para_f4000Exit = func() {
+    para_f4000FileClose = func() { cobolRunRange(11, 11) }
+    cobolParas[12] = func() int {
+        return -1
     }
-    para_f9999Abend = func() {
+    para_f4000Exit = func() { cobolRunRange(12, 12) }
+    cobolParas[13] = func() int {
         fmt.Println("DBUNLDGS ABENDING ...")
         returnCode = 16
-        goback = true; return
+        goback = true; return -1
+        return -1
     }
-    para_f9999Exit = func() {
+    para_f9999Abend = func() { cobolRunRange(13, 13) }
+    cobolParas[14] = func() int {
+        return -1
     }
-    para_mainPara()
+    para_f9999Exit = func() { cobolRunRange(14, 14) }
+    cobolRunRange(0, -1)
 }
 
 func main() {
