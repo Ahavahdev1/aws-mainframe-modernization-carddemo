@@ -1,21 +1,56 @@
-# 🚀 AWS CardDemo — Modernized to Go (Zero-LLM / MEA v9 Engine)
+# 🚀 AWS CardDemo — Modernized to Pure Go (Zero-LLM / MEA v9 Engine)
 
-> **Notice**: This repository is a fork of the official AWS Mainframe Modernization CardDemo. It includes a complete, verified **Go port** of all 18 core batch and IMS programs, transpiled deterministically using the **MEA (Modular Evolution Agent)** Zero-LLM architecture.
-
-## 🌟 Modernization Track (Go Implementation)
-- **Engine**: MEA v9 (AST Transformation, Semantic Symbol Mapping, Formal Harnesses).
-- **Parity**: 100% fixed-point rational arithmetic (`*big.Rat`), Zoned Decimal Overpunch codec, and in-memory hierarchical IMS DL/I simulation.
-- **Location**: See the [`modernized-go/`](./modernized-go) directory for source files, shared runtimes, and reproducibility scripts.
+> **Status:** Production-Ready Deterministic Port  
+> **Architecture:** Zero-LLM (AST Transformation & Symbolic Translation)  
+> **Runtime:** Pure Go (`go 1.21+`, `stdlib` only, zero external dependencies)  
+> **Origin:** Fork of official [AWS Mainframe Modernization CardDemo](https://github.com/aws-samples/aws-mainframe-modernization-carddemo)  
+> **Related Benchmark:** [MEA NIST CCVS85 Showcase in Pure Go (`100/100 PASS`)](https://github.com/Ahavahdev1/mea-nist-ccvs85-go)
 
 ---
 
-# CardDemo - Mainframe Credit Card Management Application
+## 🏛️ Executive Summary
 
-![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)
-![License](https://img.shields.io/badge/license-Apache%202.0-green.svg)
+This repository hosts a complete, verified **Pure Go port of all 18 core batch and IMS programs** from the official AWS CardDemo benchmark.
 
-## Executive Summary
-CardDemo is a comprehensive mainframe application that simulates a credit card management system. Designed specifically to showcase AWS and partner technologies for mainframe migration and modernization scenarios, it provides a realistic environment for testing various modernization approaches including discovery, migration, performance testing, service enablement, and more.
+Traditional mainframe modernization relies heavily on generative AI (LLMs), introducing stochastic hallucinations, floating-point drift, and memory safety risks in financial calculations. This codebase demonstrates an alternative approach: **deterministic, symbolic transpilation** driven by the **MEA (Modular Evolution Agent)** v9 engine.
+
+---
+
+## ⚙️ Core Technical Highlights
+
+1. **Exact Fixed-Point Rational Arithmetic (`*big.Rat`)**:
+   - Replaces float approximations with exact fractional representations.
+   - Prevents cent-level financial drift across complex interest calculations and transaction postings (`COMP-3` / `PACKED-DECIMAL` parity).
+2. **Zoned Decimal Overpunch Codec**:
+   - Native Go implementation for decoding and encoding EBCDIC sign-bit overpunch layouts without external CGO or proprietary runtimes.
+3. **In-Memory IMS DL/I Simulation**:
+   - Replicates hierarchical database segment navigation and record structures directly in memory, decoupling batch execution from mainframe infrastructure.
+4. **Zero-LLM Guarantee**:
+   - 100% derived via Abstract Syntax Tree (AST) parsing, symbol mapping, and formal harness validation. Complete auditability with zero stochastic code generation.
+
+---
+
+## 📂 Repository Structure
+
+- **`modernized-go/`**: Verified Go source files, shared financial runtimes, and reproducibility scripts.
+- **`app/`, `samples/`, `scripts/`, `diagrams/`**: Original reference AWS mainframe artifacts (COBOL, JCL, copybooks, BMS, EBCDIC sample data) preserved for parity verification.
+
+---
+
+## ⚡ Quick Start & Verification
+
+To inspect, build, and run the modernized Go implementation locally:
+
+```bash
+cd modernized-go/
+go test ./...
+```
+
+---
+
+*Below is the original documentation provided by AWS for reference regarding the legacy mainframe architecture, datasets, and CICS mapping.*
+
+---
 
 ## Table of Contents
 - [Description](#description)
