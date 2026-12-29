@@ -1,3 +1,14 @@
+# 🚀 AWS CardDemo — Modernized to Go (Zero-LLM / MEA v9 Engine)
+
+> **Notice**: This repository is a fork of the official AWS Mainframe Modernization CardDemo. It includes a complete, verified **Go port** of all 18 core batch and IMS programs, transpiled deterministically using the **MEA (Modular Evolution Agent)** Zero-LLM architecture.
+
+## 🌟 Modernization Track (Go Implementation)
+- **Engine**: MEA v9 (AST Transformation, Semantic Symbol Mapping, Formal Harnesses).
+- **Parity**: 100% fixed-point rational arithmetic (`*big.Rat`), Zoned Decimal Overpunch codec, and in-memory hierarchical IMS DL/I simulation.
+- **Location**: See the [`modernized-go/`](./modernized-go) directory for source files, shared runtimes, and reproducibility scripts.
+
+---
+
 # CardDemo - Mainframe Credit Card Management Application
 
 ![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)
