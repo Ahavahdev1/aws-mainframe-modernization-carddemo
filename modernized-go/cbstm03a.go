@@ -1376,6 +1376,34 @@ type TiotEntry struct {
 }
 
 
+
+func fmtStCurrBal(cents int64) string {
+    neg := cents < 0
+    if neg { cents = -cents }
+    sign := " "
+    if neg { sign = "-" }
+    return fmt.Sprintf("%09d.%02d%s", cents/100, cents%100, sign)
+}
+func fmtStTranAmt(cents int64) string {
+    neg := cents < 0
+    if neg { cents = -cents }
+    sign := " "
+    if neg { sign = "-" }
+    return fmt.Sprintf("%9d.%02d%s", cents/100, cents%100, sign)
+}
+func pad80(s string) string {
+    if len(s) >= 80 { return s[:80] }
+    return s + strings.Repeat(" ", 80-len(s))
+}
+func padW(s string, w int) string {
+    if len(s) >= w { return s[:w] }
+    return s + strings.Repeat(" ", w-len(s))
+}
+func writeStmtLine(line string, ioErr *bool) {
+    s := pad80(line)
+    cobolGenWrite("STMT-FILE", &s, []int{80}, []bool{false}, false, nil, ioErr)
+}
+
 func Executar_Cbstm03a() {
     var ws WorkingStorage
     ws.CompVariables.CrCnt = 0
@@ -1604,10 +1632,10 @@ func Executar_Cbstm03a() {
             }
         }
         ws.MiscVariables.WsTrnAmt = ws.Comp3Variables.WsTotalAmt
-        ws.StatementLines.StLine14a.StTotalTramt = cRescale(ws.MiscVariables.WsTrnAmt, 2, 0)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine12, []int{80}, []bool{false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine14a, []int{10, 56, 1, 3}, []bool{false, false, false, false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine15, []int{32, 16, 32}, []bool{false, false, false}, false, nil, &cobolIoErr)
+        ws.StatementLines.StLine14a.StTotalTramt = ws.MiscVariables.WsTrnAmt
+        writeStmtLine(strings.Repeat("-", 80), &cobolIoErr)
+        writeStmtLine("Total EXP:"+strings.Repeat(" ", 56)+"$"+fmtStTranAmt(ws.MiscVariables.WsTrnAmt), &cobolIoErr)
+        writeStmtLine(strings.Repeat("*", 32)+"END OF STATEMENT"+strings.Repeat("*", 32), &cobolIoErr)
         ws.HtmlLines.HtmlFixedLn = "<tr>"
         cobolGenWrite("HTML-FILE", &ws.HtmlLines.HtmlFixedLn, []int{100}, []bool{false}, false, nil, &cobolIoErr)
         ws.HtmlLines.HtmlFixedLn = "<td colspan=\"3\" style=\"padding:0px 5px;background-color:#1d1d96b3;\">"
@@ -1629,33 +1657,33 @@ func Executar_Cbstm03a() {
     para_f4000TrnxfileGet = func() { cobolRunRange(6, 6) }
     cobolParas[7] = func() int {
         ws.StatementLines = StatementLines{}
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine0, []int{31, 18, 31}, []bool{false, false, false}, false, nil, &cobolIoErr)
+        writeStmtLine(strings.Repeat("*", 31)+"START OF STATEMENT"+strings.Repeat("*", 31), &cobolIoErr)
         cobolRunRange(8, 9)
         if goback { return -1 }
         ws.StatementLines.StLine1.StName = ws.CustomerRecord.CustFirstName + " " + ws.CustomerRecord.CustMiddleName + " " + ws.CustomerRecord.CustLastName + " "
         ws.StatementLines.StLine2.StAdd1 = ws.CustomerRecord.CustAddrLine1
         ws.StatementLines.StLine3.StAdd2 = ws.CustomerRecord.CustAddrLine2
         ws.StatementLines.StLine4.StAdd3 = ws.CustomerRecord.CustAddrLine3 + " " + ws.CustomerRecord.CustAddrStateCd + " " + ws.CustomerRecord.CustAddrCountryCd + " " + ws.CustomerRecord.CustAddrZip + " "
-        ws.StatementLines.StLine7.StAcctId = fmt.Sprint(ws.AccountRecord.AcctId)
-        ws.StatementLines.StLine8.StCurrBal = cRescale(ws.AccountRecord.AcctCurrBal, 2, 0)
-        ws.StatementLines.StLine9.StFicoScore = fmt.Sprint(ws.CustomerRecord.CustFicoCreditScore)
+        ws.StatementLines.StLine7.StAcctId = fmt.Sprintf("%011d", ws.AccountRecord.AcctId)
+        ws.StatementLines.StLine8.StCurrBal = ws.AccountRecord.AcctCurrBal
+        ws.StatementLines.StLine9.StFicoScore = fmt.Sprintf("%03d", ws.CustomerRecord.CustFicoCreditScore)
         cobolRunRange(10, 11)
         if goback { return -1 }
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine1, []int{75, 5}, []bool{false, false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine2, []int{50, 30}, []bool{false, false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine3, []int{50, 30}, []bool{false, false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine4, []int{80}, []bool{false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine5, []int{80}, []bool{false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine6, []int{33, 14, 33}, []bool{false, false, false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine5, []int{80}, []bool{false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine7, []int{20, 20, 40}, []bool{false, false, false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine8, []int{20, 11, 7, 40}, []bool{false, false, false, false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine9, []int{20, 20, 40}, []bool{false, false, false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine10, []int{80}, []bool{false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine11, []int{30, 20, 30}, []bool{false, false, false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine12, []int{80}, []bool{false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine13, []int{16, 51, 13}, []bool{false, false, false}, false, nil, &cobolIoErr)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine12, []int{80}, []bool{false}, false, nil, &cobolIoErr)
+        writeStmtLine(ws.StatementLines.StLine1.StName, &cobolIoErr)
+        writeStmtLine(ws.StatementLines.StLine2.StAdd1, &cobolIoErr)
+        writeStmtLine(ws.StatementLines.StLine3.StAdd2, &cobolIoErr)
+        writeStmtLine(ws.StatementLines.StLine4.StAdd3, &cobolIoErr)
+        writeStmtLine(strings.Repeat("-", 80), &cobolIoErr)
+        writeStmtLine(strings.Repeat(" ", 33)+"Basic Details "+strings.Repeat(" ", 33), &cobolIoErr)
+        writeStmtLine(strings.Repeat("-", 80), &cobolIoErr)
+        writeStmtLine("Account ID         :"+padW(ws.StatementLines.StLine7.StAcctId, 20), &cobolIoErr)
+        writeStmtLine("Current Balance    :"+fmtStCurrBal(ws.AccountRecord.AcctCurrBal), &cobolIoErr)
+        writeStmtLine("FICO Score         :"+padW(ws.StatementLines.StLine9.StFicoScore, 20), &cobolIoErr)
+        writeStmtLine(strings.Repeat("-", 80), &cobolIoErr)
+        writeStmtLine(strings.Repeat(" ", 30)+"TRANSACTION SUMMARY "+strings.Repeat(" ", 30), &cobolIoErr)
+        writeStmtLine(strings.Repeat("-", 80), &cobolIoErr)
+        writeStmtLine("Tran ID         "+padW("Tran Details    ", 51)+"  Tran Amount", &cobolIoErr)
+        writeStmtLine(strings.Repeat("-", 80), &cobolIoErr)
         return -1
     }
     para_f5000CreateStatement = func() { cobolRunRange(7, 7) }
@@ -1747,7 +1775,7 @@ func Executar_Cbstm03a() {
         ws.HtmlLines.HtmlBsicLn = "<p>Account ID         : " + ws.StatementLines.StLine7.StAcctId + "</p>"
         cobolGenWrite("HTML-FILE", &ws.HtmlLines.HtmlBsicLn, []int{100}, []bool{false}, false, nil, &cobolIoErr)
         ws.HtmlLines.HtmlBsicLn = ""
-        ws.HtmlLines.HtmlBsicLn = "<p>Current Balance    : " + fmt.Sprintf("%011d", ws.StatementLines.StLine8.StCurrBal) + "</p>"
+        ws.HtmlLines.HtmlBsicLn = "<p>Current Balance    : " + fmtStCurrBal(ws.AccountRecord.AcctCurrBal) + "</p>"
         cobolGenWrite("HTML-FILE", &ws.HtmlLines.HtmlBsicLn, []int{100}, []bool{false}, false, nil, &cobolIoErr)
         ws.HtmlLines.HtmlBsicLn = ""
         ws.HtmlLines.HtmlBsicLn = "<p>FICO Score         : " + ws.StatementLines.StLine9.StFicoScore + "</p>"
@@ -1798,8 +1826,8 @@ func Executar_Cbstm03a() {
     cobolParas[12] = func() int {
         ws.StatementLines.StLine14.StTranid = ws.TrnxRecord.TrnxKey.TrnxId
         ws.StatementLines.StLine14.StTrandt = ws.TrnxRecord.TrnxRest.TrnxDesc
-        ws.StatementLines.StLine14.StTranamt = cRescale(ws.TrnxRecord.TrnxRest.TrnxAmt, 2, 0)
-        cobolGenWrite("STMT-FILE", &ws.StatementLines.StLine14, []int{16, 1, 49, 1, 3}, []bool{false, false, false, false, false}, false, nil, &cobolIoErr)
+        ws.StatementLines.StLine14.StTranamt = ws.TrnxRecord.TrnxRest.TrnxAmt
+        writeStmtLine(padW(ws.StatementLines.StLine14.StTranid, 16)+" "+padW(ws.StatementLines.StLine14.StTrandt, 49)+"$"+fmtStTranAmt(ws.TrnxRecord.TrnxRest.TrnxAmt), &cobolIoErr)
         ws.HtmlLines.HtmlFixedLn = "<tr>"
         cobolGenWrite("HTML-FILE", &ws.HtmlLines.HtmlFixedLn, []int{100}, []bool{false}, false, nil, &cobolIoErr)
         ws.HtmlLines.HtmlFixedLn = "<td style=\"width:25%; padding:0px 5px; background-color:#f2f2f2; text-align:left;\">"
@@ -1819,7 +1847,7 @@ func Executar_Cbstm03a() {
         ws.HtmlLines.HtmlFixedLn = "<td style=\"width:20%; padding:0px 5px; background-color:#f2f2f2; text-align:right;\">"
         cobolGenWrite("HTML-FILE", &ws.HtmlLines.HtmlFixedLn, []int{100}, []bool{false}, false, nil, &cobolIoErr)
         ws.HtmlLines.HtmlTranLn = ""
-        ws.HtmlLines.HtmlTranLn = "<p>" + fmt.Sprintf("%03d", ws.StatementLines.StLine14.StTranamt) + "</p>"
+        ws.HtmlLines.HtmlTranLn = "<p>" + fmtStTranAmt(ws.TrnxRecord.TrnxRest.TrnxAmt) + "</p>"
         cobolGenWrite("HTML-FILE", &ws.HtmlLines.HtmlTranLn, []int{100}, []bool{false}, false, nil, &cobolIoErr)
         ws.HtmlLines.HtmlFixedLn = "</td>"
         cobolGenWrite("HTML-FILE", &ws.HtmlLines.HtmlFixedLn, []int{100}, []bool{false}, false, nil, &cobolIoErr)
