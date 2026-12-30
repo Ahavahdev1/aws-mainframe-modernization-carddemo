@@ -1474,14 +1474,14 @@ func Executar_Cbstm03a() {
     _ = cobolRunRange
     cobolParas[0] = func() int {
         switch ws.MiscVariables.WsFlDd {
-        case "TRNXFILE' ALTER 8100-FILE-OPEN TO PROCEED TO 8100-TRNXFILE-OPE":
-            return 13
-        case "XREFFILE' ALTER 8100-FILE-OPEN TO PROCEED TO 8200-XREFFILE-OPE":
-            return 13
-        case "CUSTFILE' ALTER 8100-FILE-OPEN TO PROCEED TO 8300-CUSTFILE-OPE":
-            return 13
-        case "ACCTFILE' ALTER 8100-FILE-OPEN TO PROCEED TO 8400-ACCTFILE-OPE":
-            return 13
+        case "TRNXFILE":
+              return 14
+        case "XREFFILE":
+              return 15
+        case "CUSTFILE":
+              return 16
+        case "ACCTFILE":
+              return 17
         case "READTRNX":
             return 18
         default:
@@ -1533,9 +1533,11 @@ func Executar_Cbstm03a() {
         ws.WsM03bArea.WsM03bRc = "0"
         ws.WsM03bArea.WsM03bFldt = ""
         cobolCall("CBSTM03B", &ws.WsM03bArea)
-        switch ws.WsM03bArea.WsM03bRc {
-        case "00", "10":
-            ws.MiscVariables.EndOfFile = "Y"
+        switch strings.TrimSpace(ws.WsM03bArea.WsM03bRc) {
+          case "00":
+              // Registro lido com sucesso - continua loop!
+          case "10":
+              ws.MiscVariables.EndOfFile = "Y"
         default:
             fmt.Println("ERROR READING XREFFILE")
             fmt.Println("RETURN CODE: ", ws.WsM03bArea.WsM03bRc)
@@ -2046,4 +2048,79 @@ func main() {
 
     Executar_Cbstm03a()
     fmt.Println("[CERTIFICADO GO] CBSTM03A OK")
+}
+
+func init() {
+	cobolRegister("CBSTM03B", cbstm03bEmbeddedHandler)
+}
+
+func cbstm03bEmbeddedHandler(args ...interface{}) {
+	if len(args) < 1 {
+		return
+	}
+	var leaves []reflect.Value
+	collectLeafVals(reflect.ValueOf(args[0]), &leaves)
+	// WsM03bArea fields: [0]=Dd, [1]=Oper, [2]=Rc, [3]=Key, [4]=KeyLn, [5]=Fldt
+	if len(leaves) < 6 {
+		return
+	}
+	dd := strings.TrimSpace(leaves[0].String())
+	oper := strings.TrimSpace(leaves[1].String())
+	key := ""
+	if leaves[3].Kind() == reflect.String {
+		key = leaves[3].String()
+	}
+	var status string
+	var ioErr bool
+	var buf string
+
+	setOut := func(rc, data string) {
+		if leaves[2].CanSet() { leaves[2].SetString(rc) }
+		if leaves[5].CanSet() { leaves[5].SetString(data) }
+	}
+
+	switch dd {
+	case "TRNXFILE":
+		switch oper {
+		case "O":
+			cobolGenOpen("TRNX-FILE", "TRNXFILE", "INPUT", true, false, 0, 32, 0, 0, &status)
+		case "C":
+			cobolGenClose("TRNX-FILE", &status)
+		case "R":
+			k := key
+			cobolGenRead("TRNX-FILE", &buf, []int{1000}, []bool{false}, &k, []int{32}, []bool{false}, false, &status, &ioErr)
+		}
+	case "XREFFILE":
+		switch oper {
+		case "O":
+			cobolGenOpen("XREF-FILE", "XREFFILE", "INPUT", true, false, 0, 16, 0, 0, &status)
+		case "C":
+			cobolGenClose("XREF-FILE", &status)
+		case "R":
+			k := key
+			cobolGenRead("XREF-FILE", &buf, []int{1000}, []bool{false}, &k, []int{16}, []bool{false}, false, &status, &ioErr)
+		}
+	case "CUSTFILE":
+		switch oper {
+		case "O":
+			cobolGenOpen("CUST-FILE", "CUSTFILE", "INPUT", true, true, 0, 9, 0, 0, &status)
+		case "C":
+			cobolGenClose("CUST-FILE", &status)
+		case "K":
+			k := fmt.Sprintf("%-9s", strings.TrimSpace(key))
+			cobolGenRead("CUST-FILE", &buf, []int{1000}, []bool{false}, &k, []int{9}, []bool{false}, false, &status, &ioErr)
+		}
+	case "ACCTFILE":
+		switch oper {
+		case "O":
+			cobolGenOpen("ACCT-FILE", "ACCTFILE", "INPUT", true, true, 0, 11, 0, 0, &status)
+		case "C":
+			cobolGenClose("ACCT-FILE", &status)
+		case "K":
+			k := fmt.Sprintf("%-11s", strings.TrimSpace(key))
+			cobolGenRead("ACCT-FILE", &buf, []int{1000}, []bool{false}, &k, []int{11}, []bool{false}, false, &status, &ioErr)
+		}
+	}
+	if status == "" { status = "00" }
+	setOut(status, buf)
 }

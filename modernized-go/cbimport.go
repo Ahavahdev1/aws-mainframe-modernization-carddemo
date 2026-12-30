@@ -1242,6 +1242,16 @@ type ExportRecord_ExportCardData struct {
     Filler15 string
 }
 
+
+type ExportRecordBase struct {
+	ExportRecType     string
+	ExportTimestamp   string
+	ExportSequenceNum int64
+	ExportBranchId    string
+	ExportRegionCode  string
+	ExportRecordData  string
+}
+
 type ExportRecord struct {
     ExportRecType string
     ExportTimestamp string
@@ -1436,7 +1446,16 @@ func Executar_Cbimport() {
     }
     para_f2000ProcessExportFile = func() { cobolRunRange(3, 3) }
     cobolParas[4] = func() int {
-        cobolGenRead("EXPORT-INPUT", &ws.ExportRecord, []int{1, 26, 4, 4, 5, 460}, []bool{false, false, false, false, false, false}, &ws.ExportRecord.ExportSequenceNum, []int{16}, []bool{false}, false, &ws.WsFileStatusArea.WsExportStatus, &cobolIoErr)
+        {
+			var _impBase ExportRecordBase
+			cobolGenRead("EXPORT-INPUT", &_impBase, []int{1, 26, 4, 4, 5, 460}, []bool{false, false, false, false, false, false}, &ws.ExportRecord.ExportSequenceNum, []int{16}, []bool{false}, false, &ws.WsFileStatusArea.WsExportStatus, &cobolIoErr)
+			ws.ExportRecord.ExportRecType = _impBase.ExportRecType
+			ws.ExportRecord.ExportTimestamp = _impBase.ExportTimestamp
+			ws.ExportRecord.ExportSequenceNum = _impBase.ExportSequenceNum
+			ws.ExportRecord.ExportBranchId = _impBase.ExportBranchId
+			ws.ExportRecord.ExportRegionCode = _impBase.ExportRegionCode
+			ws.ExportRecord.ExportRecordData = _impBase.ExportRecordData
+		}
         if !(((ws.WsFileStatusArea.WsExportStatus == "00"))) && !(((ws.WsFileStatusArea.WsExportStatus == "10"))) {
             fmt.Println("ERROR: Reading EXPORT-INPUT, Status: ", ws.WsFileStatusArea.WsExportStatus)
             para_f9999AbendProgram()
@@ -1446,7 +1465,8 @@ func Executar_Cbimport() {
     }
     para_f2100ReadExportRecord = func() { cobolRunRange(4, 4) }
     cobolParas[5] = func() int {
-        switch ws.ExportRecord.ExportRecType {
+        unpackExportRedefines(&ws)
+          switch ws.ExportRecord.ExportRecType {
         case "C":
             para_f2300ProcessCustomerRecord()
             if goback { return -1 }
@@ -1640,4 +1660,34 @@ func main() {
 
     Executar_Cbimport()
     fmt.Println("[CERTIFICADO GO] CBIMPORT OK")
+}
+
+func unpackExportRedefines(ws *WorkingStorage) {
+	switch strings.TrimSpace(ws.ExportRecord.ExportRecType) {
+	case "C":
+		cobolUnpackFixedEx(ws.ExportRecord.ExportRecordData, &ws.ExportRecord.ExportCustomerData,
+			[]int{4, 25, 25, 25, 50, 50, 50, 2, 3, 10, 15, 15, 9, 20, 10, 10, 1, 2, 134},
+			[]bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false},
+			[]string{"B", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "P", "D"})
+	case "A":
+		cobolUnpackFixedEx(ws.ExportRecord.ExportRecordData, &ws.ExportRecord.ExportAccountData,
+			[]int{11, 1, 7, 12, 7, 10, 10, 10, 12, 8, 10, 10, 352},
+			[]bool{false, false, true, true, true, false, false, false, true, true, false, false, false},
+			[]string{"D", "D", "P", "D", "P", "D", "D", "D", "D", "B", "D", "D", "D"})
+	case "X":
+		cobolUnpackFixedEx(ws.ExportRecord.ExportRecordData, &ws.ExportRecord.ExportCardXrefData,
+			[]int{16, 9, 8, 427},
+			[]bool{false, false, false, false},
+			[]string{"D", "D", "B", "D"})
+	case "T":
+		cobolUnpackFixedEx(ws.ExportRecord.ExportRecordData, &ws.ExportRecord.ExportTransactionData,
+			[]int{16, 2, 4, 10, 100, 6, 4, 50, 50, 10, 16, 26, 26, 140},
+			[]bool{false, false, false, false, false, true, false, false, false, false, false, false, false, false},
+			[]string{"D", "D", "D", "D", "D", "P", "B", "D", "D", "D", "D", "D", "D", "D"})
+	case "D":
+		cobolUnpackFixedEx(ws.ExportRecord.ExportRecordData, &ws.ExportRecord.ExportCardData,
+			[]int{16, 8, 2, 50, 10, 1, 373},
+			[]bool{false, false, false, false, false, false, false},
+			[]string{"D", "B", "B", "D", "D", "D", "D"})
+	}
 }

@@ -1851,7 +1851,26 @@ func Executar_Cbact04c(externalParms *ExternalParms) {
 }
 
 func main() {
-    var arg_externalParms ExternalParms
-    Executar_Cbact04c(&arg_externalParms)
-    fmt.Println("[CERTIFICADO GO] CBACT04C OK")
+	var arg_externalParms ExternalParms
+	parm := ""
+	if len(os.Args) > 1 && strings.TrimSpace(os.Args[1]) != "" {
+		parm = strings.TrimSpace(os.Args[1])
+	} else if envParm := os.Getenv("COBOL_PARM"); envParm != "" {
+		parm = strings.TrimSpace(envParm)
+	} else if envParm := os.Getenv("PARM"); envParm != "" {
+		parm = strings.TrimSpace(envParm)
+	}
+	if parm == "" {
+		parm = "2022071800"
+	}
+	if len(parm) < 10 {
+		parm = parm + strings.Repeat("0", 10-len(parm))
+	} else if len(parm) > 10 {
+		parm = parm[:10]
+	}
+	arg_externalParms.ParmLength = int64(len(parm))
+	arg_externalParms.ParmDate = parm
+
+	Executar_Cbact04c(&arg_externalParms)
+	fmt.Println("[CERTIFICADO GO] CBACT04C OK | PARM:", parm)
 }

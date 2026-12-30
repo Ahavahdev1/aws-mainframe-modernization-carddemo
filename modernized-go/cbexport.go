@@ -1241,6 +1241,16 @@ type ExportRecord_ExportCardData struct {
     Filler15 string
 }
 
+
+type ExportRecordBase struct {
+	ExportRecType     string
+	ExportTimestamp   string
+	ExportSequenceNum int64
+	ExportBranchId    string
+	ExportRegionCode  string
+	ExportRecordData  string
+}
+
 type ExportRecord struct {
     ExportRecType string
     ExportTimestamp string
@@ -1492,7 +1502,17 @@ func Executar_Cbexport() {
         ws.ExportRecord.ExportRecordData = cobolPackFixedEx(&ws.ExportRecord.ExportCustomerData, []int{4, 25, 25, 25, 50, 50, 50, 2, 3, 10, 15, 15, 9, 20, 10, 10, 1, 2, 134}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false}, []string{"B", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "P", "D"})
         ws.ExportRecord.ExportCustomerData.ExpCustFicoCreditScore = ws.CustomerRecord.CustFicoCreditScore
         ws.ExportRecord.ExportRecordData = cobolPackFixedEx(&ws.ExportRecord.ExportCustomerData, []int{4, 25, 25, 25, 50, 50, 50, 2, 3, 10, 15, 15, 9, 20, 10, 10, 1, 2, 134}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false}, []string{"B", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "P", "D"})
-        cobolGenWrite("EXPORT-OUTPUT", &ws.ExportRecord, []int{1, 26, 4, 4, 5, 460}, []bool{false, false, false, false, false, false}, false, &ws.WsFileStatusArea.WsExportStatus, &cobolIoErr)
+        {
+			_expBase := ExportRecordBase{
+				ExportRecType:     ws.ExportRecord.ExportRecType,
+				ExportTimestamp:   ws.ExportRecord.ExportTimestamp,
+				ExportSequenceNum: ws.ExportRecord.ExportSequenceNum,
+				ExportBranchId:    ws.ExportRecord.ExportBranchId,
+				ExportRegionCode:  ws.ExportRecord.ExportRegionCode,
+				ExportRecordData:  ws.ExportRecord.ExportRecordData,
+			}
+			cobolGenWrite("EXPORT-OUTPUT", &_expBase, []int{1, 26, 4, 4, 5, 460}, []bool{false, false, false, false, false, false}, false, &ws.WsFileStatusArea.WsExportStatus, &cobolIoErr)
+		}
         if !(((ws.WsFileStatusArea.WsExportStatus == "00"))) {
             fmt.Println("ERROR: Writing export record, Status: ", ws.WsFileStatusArea.WsExportStatus)
             para_f9999AbendProgram()
@@ -1560,7 +1580,17 @@ func Executar_Cbexport() {
         ws.ExportRecord.ExportRecordData = cobolPackFixedEx(&ws.ExportRecord.ExportAccountData, []int{11, 1, 7, 12, 7, 10, 10, 10, 12, 8, 10, 10, 352}, []bool{false, false, true, true, true, false, false, false, true, true, false, false, false}, []string{"D", "D", "P", "D", "P", "D", "D", "D", "D", "B", "D", "D", "D"})
         ws.ExportRecord.ExportAccountData.ExpAcctGroupId = ws.AccountRecord.AcctGroupId
         ws.ExportRecord.ExportRecordData = cobolPackFixedEx(&ws.ExportRecord.ExportAccountData, []int{11, 1, 7, 12, 7, 10, 10, 10, 12, 8, 10, 10, 352}, []bool{false, false, true, true, true, false, false, false, true, true, false, false, false}, []string{"D", "D", "P", "D", "P", "D", "D", "D", "D", "B", "D", "D", "D"})
-        cobolGenWrite("EXPORT-OUTPUT", &ws.ExportRecord, []int{1, 26, 4, 4, 5, 460}, []bool{false, false, false, false, false, false}, false, &ws.WsFileStatusArea.WsExportStatus, &cobolIoErr)
+        {
+			_expBase := ExportRecordBase{
+				ExportRecType:     ws.ExportRecord.ExportRecType,
+				ExportTimestamp:   ws.ExportRecord.ExportTimestamp,
+				ExportSequenceNum: ws.ExportRecord.ExportSequenceNum,
+				ExportBranchId:    ws.ExportRecord.ExportBranchId,
+				ExportRegionCode:  ws.ExportRecord.ExportRegionCode,
+				ExportRecordData:  ws.ExportRecord.ExportRecordData,
+			}
+			cobolGenWrite("EXPORT-OUTPUT", &_expBase, []int{1, 26, 4, 4, 5, 460}, []bool{false, false, false, false, false, false}, false, &ws.WsFileStatusArea.WsExportStatus, &cobolIoErr)
+		}
         if !(((ws.WsFileStatusArea.WsExportStatus == "00"))) {
             fmt.Println("ERROR: Writing export record, Status: ", ws.WsFileStatusArea.WsExportStatus)
             para_f9999AbendProgram()
@@ -1610,7 +1640,17 @@ func Executar_Cbexport() {
         ws.ExportRecord.ExportRecordData = cobolPackFixedEx(&ws.ExportRecord.ExportCardXrefData, []int{16, 9, 8, 427}, []bool{false, false, false, false}, []string{"D", "D", "B", "D"})
         ws.ExportRecord.ExportCardXrefData.ExpXrefAcctId = ws.CardXrefRecord.XrefAcctId
         ws.ExportRecord.ExportRecordData = cobolPackFixedEx(&ws.ExportRecord.ExportCardXrefData, []int{16, 9, 8, 427}, []bool{false, false, false, false}, []string{"D", "D", "B", "D"})
-        cobolGenWrite("EXPORT-OUTPUT", &ws.ExportRecord, []int{1, 26, 4, 4, 5, 460}, []bool{false, false, false, false, false, false}, false, &ws.WsFileStatusArea.WsExportStatus, &cobolIoErr)
+        {
+			_expBase := ExportRecordBase{
+				ExportRecType:     ws.ExportRecord.ExportRecType,
+				ExportTimestamp:   ws.ExportRecord.ExportTimestamp,
+				ExportSequenceNum: ws.ExportRecord.ExportSequenceNum,
+				ExportBranchId:    ws.ExportRecord.ExportBranchId,
+				ExportRegionCode:  ws.ExportRecord.ExportRegionCode,
+				ExportRecordData:  ws.ExportRecord.ExportRecordData,
+			}
+			cobolGenWrite("EXPORT-OUTPUT", &_expBase, []int{1, 26, 4, 4, 5, 460}, []bool{false, false, false, false, false, false}, false, &ws.WsFileStatusArea.WsExportStatus, &cobolIoErr)
+		}
         if !(((ws.WsFileStatusArea.WsExportStatus == "00"))) {
             fmt.Println("ERROR: Writing export record, Status: ", ws.WsFileStatusArea.WsExportStatus)
             para_f9999AbendProgram()
@@ -1680,7 +1720,17 @@ func Executar_Cbexport() {
         ws.ExportRecord.ExportRecordData = cobolPackFixedEx(&ws.ExportRecord.ExportTransactionData, []int{16, 2, 4, 10, 100, 6, 4, 50, 50, 10, 16, 26, 26, 140}, []bool{false, false, false, false, false, true, false, false, false, false, false, false, false, false}, []string{"D", "D", "D", "D", "D", "P", "B", "D", "D", "D", "D", "D", "D", "D"})
         ws.ExportRecord.ExportTransactionData.ExpTranProcTs = ws.TranRecord.TranProcTs
         ws.ExportRecord.ExportRecordData = cobolPackFixedEx(&ws.ExportRecord.ExportTransactionData, []int{16, 2, 4, 10, 100, 6, 4, 50, 50, 10, 16, 26, 26, 140}, []bool{false, false, false, false, false, true, false, false, false, false, false, false, false, false}, []string{"D", "D", "D", "D", "D", "P", "B", "D", "D", "D", "D", "D", "D", "D"})
-        cobolGenWrite("EXPORT-OUTPUT", &ws.ExportRecord, []int{1, 26, 4, 4, 5, 460}, []bool{false, false, false, false, false, false}, false, &ws.WsFileStatusArea.WsExportStatus, &cobolIoErr)
+        {
+			_expBase := ExportRecordBase{
+				ExportRecType:     ws.ExportRecord.ExportRecType,
+				ExportTimestamp:   ws.ExportRecord.ExportTimestamp,
+				ExportSequenceNum: ws.ExportRecord.ExportSequenceNum,
+				ExportBranchId:    ws.ExportRecord.ExportBranchId,
+				ExportRegionCode:  ws.ExportRecord.ExportRegionCode,
+				ExportRecordData:  ws.ExportRecord.ExportRecordData,
+			}
+			cobolGenWrite("EXPORT-OUTPUT", &_expBase, []int{1, 26, 4, 4, 5, 460}, []bool{false, false, false, false, false, false}, false, &ws.WsFileStatusArea.WsExportStatus, &cobolIoErr)
+		}
         if !(((ws.WsFileStatusArea.WsExportStatus == "00"))) {
             fmt.Println("ERROR: Writing export record, Status: ", ws.WsFileStatusArea.WsExportStatus)
             para_f9999AbendProgram()
@@ -1736,7 +1786,17 @@ func Executar_Cbexport() {
         ws.ExportRecord.ExportRecordData = cobolPackFixedEx(&ws.ExportRecord.ExportCardData, []int{16, 8, 2, 50, 10, 1, 373}, []bool{false, false, false, false, false, false, false}, []string{"D", "B", "B", "D", "D", "D", "D"})
         ws.ExportRecord.ExportCardData.ExpCardActiveStatus = ws.CardRecord.CardActiveStatus
         ws.ExportRecord.ExportRecordData = cobolPackFixedEx(&ws.ExportRecord.ExportCardData, []int{16, 8, 2, 50, 10, 1, 373}, []bool{false, false, false, false, false, false, false}, []string{"D", "B", "B", "D", "D", "D", "D"})
-        cobolGenWrite("EXPORT-OUTPUT", &ws.ExportRecord, []int{1, 26, 4, 4, 5, 460}, []bool{false, false, false, false, false, false}, false, &ws.WsFileStatusArea.WsExportStatus, &cobolIoErr)
+        {
+			_expBase := ExportRecordBase{
+				ExportRecType:     ws.ExportRecord.ExportRecType,
+				ExportTimestamp:   ws.ExportRecord.ExportTimestamp,
+				ExportSequenceNum: ws.ExportRecord.ExportSequenceNum,
+				ExportBranchId:    ws.ExportRecord.ExportBranchId,
+				ExportRegionCode:  ws.ExportRecord.ExportRegionCode,
+				ExportRecordData:  ws.ExportRecord.ExportRecordData,
+			}
+			cobolGenWrite("EXPORT-OUTPUT", &_expBase, []int{1, 26, 4, 4, 5, 460}, []bool{false, false, false, false, false, false}, false, &ws.WsFileStatusArea.WsExportStatus, &cobolIoErr)
+		}
         if !(((ws.WsFileStatusArea.WsExportStatus == "00"))) {
             fmt.Println("ERROR: Writing export record, Status: ", ws.WsFileStatusArea.WsExportStatus)
             para_f9999AbendProgram()

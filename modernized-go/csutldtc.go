@@ -1183,28 +1183,10 @@ func Executar_Csutldtc(lsDate *string, lsDateFormat *string, lsResult *string) {
         ws.WsMessage.WsSeverity = cobolFormatZoned(ws.WsMessage.WsSeverityN, 4, false)
         ws.WsMessage.WsMsgNoN = ws.FeedbackCode.FeedbackTokenValue.Case1ConditionId.MsgNo
         ws.WsMessage.WsMsgNo = cobolFormatZoned(ws.WsMessage.WsMsgNoN, 4, false)
-        switch {
-        case true:
-            ws.WsMessage.WsResult = "Date is valid"
-        case true:
-            ws.WsMessage.WsResult = "Insufficient"
-        case true:
-            ws.WsMessage.WsResult = "Datevalue error"
-        case true:
-            ws.WsMessage.WsResult = "Invalid Era    "
-        case true:
-            ws.WsMessage.WsResult = "Unsupp. Range  "
-        case true:
-            ws.WsMessage.WsResult = "Invalid month  "
-        case true:
-            ws.WsMessage.WsResult = "Bad Pic String "
-        case true:
-            ws.WsMessage.WsResult = "Nonnumeric data"
-        case true:
-            ws.WsMessage.WsResult = "YearInEra is 0 "
-        default:
-            ws.WsMessage.WsResult = "Date is invalid"
-        }
+        res, sev, msg := validarDataCEEDAYS(*lsDate, *lsDateFormat)
+          ws.WsMessage.WsResult = res
+          ws.WsMessage.WsSeverityN = sev
+          ws.WsMessage.WsMsgNoN = msg
         return -1
     }
     para_a000Main = func() { cobolRunRange(0, 0) }
@@ -1227,4 +1209,59 @@ func main() {
     var arg_lsResult string
     Executar_Csutldtc(&arg_lsDate, &arg_lsDateFormat, &arg_lsResult)
     fmt.Println("[CERTIFICADO GO] CSUTLDTC OK")
+}
+
+func validarDataCEEDAYS(dataStr, maskStr string) (result string, severity int64, msgNo int64) {
+	d := strings.TrimSpace(dataStr)
+	m := strings.TrimSpace(strings.ToUpper(maskStr))
+	if m == "" {
+		m = "YYYYMMDD"
+	}
+
+	goLayout := m
+	goLayout = strings.ReplaceAll(goLayout, "YYYY", "2006")
+	goLayout = strings.ReplaceAll(goLayout, "YY", "06")
+	goLayout = strings.ReplaceAll(goLayout, "MM", "01")
+	goLayout = strings.ReplaceAll(goLayout, "DD", "02")
+
+	soDigitos := true
+	for _, ch := range d {
+		if (ch < '0' || ch > '9') && ch != '-' && ch != '/' {
+			soDigitos = false
+			break
+		}
+	}
+	if !soDigitos {
+		return "Nonnumeric data", 3, 2520
+	}
+
+	t, err := time.Parse(goLayout, d)
+	if err == nil {
+		if t.Year() >= 1600 && t.Year() <= 3000 {
+			return "Date is valid", 0, 0
+		}
+		return "Unsupp. Range  ", 3, 2513
+	}
+
+	if m == "YYYYMMDD" && len(d) >= 8 {
+		mes, _ := strconv.Atoi(d[4:6])
+		dia, _ := strconv.Atoi(d[6:8])
+		if mes < 1 || mes > 12 {
+			return "Invalid month  ", 3, 2517
+		}
+		if dia < 1 || dia > 31 {
+			return "Datevalue error", 3, 2508
+		}
+	} else if m == "YYYY-MM-DD" && len(d) >= 10 {
+		mes, _ := strconv.Atoi(d[5:7])
+		dia, _ := strconv.Atoi(d[8:10])
+		if mes < 1 || mes > 12 {
+			return "Invalid month  ", 3, 2517
+		}
+		if dia < 1 || dia > 31 {
+			return "Datevalue error", 3, 2508
+		}
+	}
+
+	return "Date is invalid", 3, 2513
 }

@@ -1219,7 +1219,7 @@ type TransactionDetailReport struct {
     Filler11 string
     TranReportSource string
     Filler12 string
-    TranReportAmt int64
+    TranReportAmt string
     Filler13 string
 }
 
@@ -1236,19 +1236,19 @@ type TransactionHeader1 struct {
 type ReportPageTotals struct {
     Filler21 string
     Filler22 string
-    ReptPageTotal int64
+    ReptPageTotal string
 }
 
 type ReportAccountTotals struct {
     Filler23 string
     Filler24 string
-    ReptAccountTotal int64
+    ReptAccountTotal string
 }
 
 type ReportGrandTotals struct {
     Filler25 string
     Filler26 string
-    ReptGrandTotal int64
+    ReptGrandTotal string
 }
 
 type TranreptStatus struct {
@@ -1454,8 +1454,8 @@ func Executar_Cbtrn03c() {
     }
     para_f1100WriteTransactionReport = func() { cobolRunRange(2, 2) }
     cobolParas[3] = func() int {
-        ws.ReportPageTotals.ReptPageTotal = cRescale(ws.WsReportVars.WsPageTotal, 2, 0)
-        ws.FdReptfileRec = cobolPackFixed(&ws.ReportPageTotals, []int{11, 86, 0}, []bool{false, false, false})
+        ws.ReportPageTotals.ReptPageTotal = formatCobolEdited(ws.WsReportVars.WsPageTotal, true)
+        ws.FdReptfileRec = cobolPackFixed(&ws.ReportPageTotals, []int{11, 86, 15}, []bool{false, false, false})
         para_f1111WriteReportRec()
         if goback { return -1 }
         ws.WsReportVars.WsGrandTotal = cToInt(cRatAdd(cRat(ws.WsReportVars.WsGrandTotal, 2), cRat(ws.WsReportVars.WsPageTotal, 2)), 2, false, 99999999999, &cobolSizeErr)
@@ -1469,8 +1469,8 @@ func Executar_Cbtrn03c() {
     }
     para_f1110WritePageTotals = func() { cobolRunRange(3, 3) }
     cobolParas[4] = func() int {
-        ws.ReportAccountTotals.ReptAccountTotal = cRescale(ws.WsReportVars.WsAccountTotal, 2, 0)
-        ws.FdReptfileRec = cobolPackFixed(&ws.ReportAccountTotals, []int{13, 84, 0}, []bool{false, false, false})
+        ws.ReportAccountTotals.ReptAccountTotal = formatCobolEdited(ws.WsReportVars.WsAccountTotal, true)
+        ws.FdReptfileRec = cobolPackFixed(&ws.ReportAccountTotals, []int{13, 84, 15}, []bool{false, false, false})
         para_f1111WriteReportRec()
         if goback { return -1 }
         ws.WsReportVars.WsAccountTotal = 0
@@ -1483,8 +1483,8 @@ func Executar_Cbtrn03c() {
     }
     para_f1120WriteAccountTotals = func() { cobolRunRange(4, 4) }
     cobolParas[5] = func() int {
-        ws.ReportGrandTotals.ReptGrandTotal = cRescale(ws.WsReportVars.WsGrandTotal, 2, 0)
-        ws.FdReptfileRec = cobolPackFixed(&ws.ReportGrandTotals, []int{11, 86, 0}, []bool{false, false, false})
+        ws.ReportGrandTotals.ReptGrandTotal = formatCobolEdited(ws.WsReportVars.WsGrandTotal, true)
+        ws.FdReptfileRec = cobolPackFixed(&ws.ReportGrandTotals, []int{11, 86, 15}, []bool{false, false, false})
         para_f1111WriteReportRec()
         if goback { return -1 }
         return -1
@@ -1538,8 +1538,8 @@ func Executar_Cbtrn03c() {
         ws.TransactionDetailReport.TranReportCatCd = ws.TranRecord.TranCatCd
         ws.TransactionDetailReport.TranReportCatDesc = ws.TranCatRecord.TranCatTypeDesc
         ws.TransactionDetailReport.TranReportSource = ws.TranRecord.TranSource
-        ws.TransactionDetailReport.TranReportAmt = cRescale(ws.TranRecord.TranAmt, 2, 0)
-        ws.FdReptfileRec = cobolPackFixed(&ws.TransactionDetailReport, []int{16, 1, 11, 1, 2, 1, 15, 1, 4, 1, 29, 1, 10, 4, 0, 2}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false})
+        ws.TransactionDetailReport.TranReportAmt = formatCobolEdited(ws.TranRecord.TranAmt, false)
+        ws.FdReptfileRec = cobolPackFixed(&ws.TransactionDetailReport, []int{16, 1, 11, 1, 2, 1, 15, 1, 4, 1, 29, 1, 10, 4, 15, 2}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false})
         para_f1111WriteReportRec()
         if goback { return -1 }
         ws.WsReportVars.WsLineCounter = cToInt(cRatAdd(cRat(ws.WsReportVars.WsLineCounter, 0), cRatLit("1")), 0, false, 999999999, &cobolSizeErr)
@@ -1922,4 +1922,37 @@ func main() {
 
     Executar_Cbtrn03c()
     fmt.Println("[CERTIFICADO GO] CBTRN03C OK")
+}
+
+func formatCobolEdited(val int64, isSignedPlus bool) string {
+	neg := val < 0
+	absVal := val
+	if neg {
+		absVal = -absVal
+	}
+	dollars := absVal / 100
+	cents := absVal % 100
+
+	dStr := strconv.FormatInt(dollars, 10)
+	var parts []string
+	for i := len(dStr); i > 0; i -= 3 {
+		start := i - 3
+		if start < 0 { start = 0 }
+		parts = append([]string{dStr[start:i]}, parts...)
+	}
+	formattedDollars := strings.Join(parts, ",")
+	numStr := fmt.Sprintf("%s.%02d", formattedDollars, cents)
+
+	sign := " "
+	if isSignedPlus {
+		if neg { sign = "-" } else { sign = "+" }
+	} else {
+		if neg { sign = "-" }
+	}
+
+	if len(numStr) > 14 {
+		numStr = numStr[len(numStr)-14:]
+	}
+	padded := strings.Repeat(" ", 14-len(numStr)) + numStr
+	return sign + padded
 }

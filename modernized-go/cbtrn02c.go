@@ -1306,7 +1306,7 @@ type WsFlags struct {
 }
 
 
-func Executar_Cbtrn02c() {
+func Executar_Cbtrn02c() (returnCode int64) {
     var ws WorkingStorage
     ws.IoStatus04.IoStatus0401 = 0
     ws.IoStatus04.IoStatus0403 = 0
@@ -1315,7 +1315,7 @@ func Executar_Cbtrn02c() {
     ws.WsCounters.WsRejectCount = 0
     ws.WsFlags.WsCreateTrancatRec = "N"
     _ = ws
-    var returnCode int64; _ = returnCode
+    _ = returnCode
 
     goback := false; _ = goback
     cobolSizeErr := false; _ = cobolSizeErr
@@ -1942,7 +1942,9 @@ func Executar_Cbtrn02c() {
 }
 
 func main() {
-
-    Executar_Cbtrn02c()
-    fmt.Println("[CERTIFICADO GO] CBTRN02C OK")
+	rc := Executar_Cbtrn02c()
+	fmt.Println("[CERTIFICADO GO] CBTRN02C OK")
+	if rc != 0 {
+		os.Exit(int(rc))
+	}
 }

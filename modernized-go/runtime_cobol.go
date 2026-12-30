@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
     "fmt"
     "math"
     "math/big"
@@ -298,12 +299,17 @@ func imsReset() {
     imsTraceLog = nil
 }
 func imsGetState(dbName string) *imsPCBState {
-    st, ok := imsDBMap[dbName]
-    if !ok {
-        st = &imsPCBState{root: &imsNode{segName: "__ROOT__"}}
-        imsDBMap[dbName] = st
-    }
-    return st
+	key := strings.ToUpper(strings.TrimSpace(dbName))
+	st, ok := imsDBMap[key]
+	if !ok {
+		if loaded := imsLoadFromDisk(key); loaded != nil {
+			st = loaded
+		} else {
+			st = &imsPCBState{root: &imsNode{segName: "__ROOT__"}}
+		}
+		imsDBMap[key] = st
+	}
+	return st
 }
 func imsNormKey(k string) string {
     s := strings.TrimSpace(k)
@@ -536,6 +542,7 @@ func cobolDliDispatch(args ...interface{}) {
         st.cursor = nil
         setPcb("02", "  ", segOut)
     }
+    if op == "ISRT" || op == "REPL" || op == "DLET" { imsSaveToDisk(dbName, st) }
     imsTraceLog = append(imsTraceLog, fmt.Sprintf("[TRACE DLI] op=%-4s ssa=%v -> status=%q seg=%s", op, ssas, statusOut, segOut))
 }
 func init() { cobolRegister("CBLTDLI", cobolDliDispatch) }
@@ -871,4 +878,78 @@ func cobolIsamOp(op, table, key string, data *string, status *string, ioErr *boo
         *status = "00"
         if len(keyOut) > 0 && keyOut[0] != nil { *keyOut[0] = k }
     }
+}
+
+
+type imsFieldDTO struct {
+	K string `json:"k"`
+	S string `json:"s,omitempty"`
+	I int64  `json:"i,omitempty"`
+}
+
+type imsNodeDTO struct {
+	SegName  string        `json:"seg"`
+	Key      string        `json:"key"`
+	Fields   []imsFieldDTO `json:"f"`
+	Children []imsNodeDTO  `json:"c"`
+}
+
+func imsDataDir() string {
+	if d := os.Getenv("IMS_DB_DIR"); d != "" {
+		return d
+	}
+	return "./ims_data"
+}
+
+func imsNodeToDTO(n *imsNode) imsNodeDTO {
+	dto := imsNodeDTO{SegName: n.segName, Key: n.key}
+	for _, f := range n.fields {
+		switch v := f.(type) {
+		case int64:
+			dto.Fields = append(dto.Fields, imsFieldDTO{K: "i", I: v})
+		case int:
+			dto.Fields = append(dto.Fields, imsFieldDTO{K: "i", I: int64(v)})
+		default:
+			dto.Fields = append(dto.Fields, imsFieldDTO{K: "s", S: fmt.Sprint(v)})
+		}
+	}
+	for _, ch := range n.children {
+		dto.Children = append(dto.Children, imsNodeToDTO(ch))
+	}
+	return dto
+}
+
+func imsDTOToNode(dto imsNodeDTO, parent *imsNode) *imsNode {
+	n := &imsNode{segName: dto.SegName, key: dto.Key, parent: parent}
+	for _, f := range dto.Fields {
+		if f.K == "i" {
+			n.fields = append(n.fields, f.I)
+		} else {
+			n.fields = append(n.fields, f.S)
+		}
+	}
+	for _, ch := range dto.Children {
+		n.children = append(n.children, imsDTOToNode(ch, n))
+	}
+	return n
+}
+
+func imsSaveToDisk(dbName string, st *imsPCBState) {
+	if st == nil || st.root == nil { return }
+	dir := imsDataDir()
+	_ = os.MkdirAll(dir, 0755)
+	dto := imsNodeToDTO(st.root)
+	data, err := json.MarshalIndent(dto, "", "  ")
+	if err != nil { return }
+	path := dir + "/" + strings.ToUpper(dbName) + ".json"
+	_ = os.WriteFile(path, data, 0644)
+}
+
+func imsLoadFromDisk(dbName string) *imsPCBState {
+	path := imsDataDir() + "/" + strings.ToUpper(dbName) + ".json"
+	data, err := os.ReadFile(path)
+	if err != nil { return nil }
+	var dto imsNodeDTO
+	if err := json.Unmarshal(data, &dto); err != nil { return nil }
+	return &imsPCBState{root: imsDTOToNode(dto, nil)}
 }
