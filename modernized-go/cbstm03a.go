@@ -1551,7 +1551,7 @@ func Executar_Cbstm03a() {
     cobolParas[4] = func() int {
         ws.WsM03bArea.WsM03bDd = "CUSTFILE"
         ws.WsM03bArea.WsM03bOper = "K"
-        ws.WsM03bArea.WsM03bKey = fmt.Sprint(ws.CardXrefRecord.XrefCustId)
+        ws.WsM03bArea.WsM03bKey = fmt.Sprintf("%09d", ws.CardXrefRecord.XrefCustId)
         ws.WsM03bArea.WsM03bKeyLn = 0
         ws.WsM03bArea.WsM03bKeyLn = cToInt(cRatLit("0"), 0, false, 9999, &cobolSizeErr)
         ws.WsM03bArea.WsM03bRc = "0"
@@ -1572,7 +1572,7 @@ func Executar_Cbstm03a() {
     cobolParas[5] = func() int {
         ws.WsM03bArea.WsM03bDd = "ACCTFILE"
         ws.WsM03bArea.WsM03bOper = "K"
-        ws.WsM03bArea.WsM03bKey = fmt.Sprint(ws.CardXrefRecord.XrefAcctId)
+        ws.WsM03bArea.WsM03bKey = fmt.Sprintf("%011d", ws.CardXrefRecord.XrefAcctId)
         ws.WsM03bArea.WsM03bKeyLn = 0
         ws.WsM03bArea.WsM03bKeyLn = cToInt(cRatLit("0"), 0, false, 9999, &cobolSizeErr)
         ws.WsM03bArea.WsM03bRc = "0"
@@ -2042,6 +2042,7 @@ func Executar_Cbstm03a() {
     }
     cobolGenOpen("STMT-FILE", "STMTFILE", "OUTPUT", false, false, 0, 0, 0, 0, nil)
     cobolGenOpen("HTML-FILE", "HTMLFILE", "OUTPUT", false, false, 0, 0, 0, 0, nil)
+    cobolRunRange(0, 24)
 }
 
 func main() {
@@ -2107,7 +2108,9 @@ func cbstm03bEmbeddedHandler(args ...interface{}) {
 		case "C":
 			cobolGenClose("CUST-FILE", &status)
 		case "K":
-			k := fmt.Sprintf("%-9s", strings.TrimSpace(key))
+			kt := strings.TrimSpace(key)
+                  k := fmt.Sprintf("%-9s", kt)
+                  if _, err := strconv.ParseInt(kt, 10, 64); err == nil { k = fmt.Sprintf("%09s", kt) }
 			cobolGenRead("CUST-FILE", &buf, []int{1000}, []bool{false}, &k, []int{9}, []bool{false}, false, &status, &ioErr)
 		}
 	case "ACCTFILE":
@@ -2117,7 +2120,9 @@ func cbstm03bEmbeddedHandler(args ...interface{}) {
 		case "C":
 			cobolGenClose("ACCT-FILE", &status)
 		case "K":
-			k := fmt.Sprintf("%-11s", strings.TrimSpace(key))
+			kt := strings.TrimSpace(key)
+                  k := fmt.Sprintf("%-11s", kt)
+                  if _, err := strconv.ParseInt(kt, 10, 64); err == nil { k = fmt.Sprintf("%011s", kt) }
 			cobolGenRead("ACCT-FILE", &buf, []int{1000}, []bool{false}, &k, []int{11}, []bool{false}, false, &status, &ioErr)
 		}
 	}

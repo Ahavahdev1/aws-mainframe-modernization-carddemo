@@ -1178,15 +1178,22 @@ func Executar_Csutldtc(lsDate *string, lsDateFormat *string, lsResult *string) {
         ws.WsMessage.WsDateFmt = (*lsDateFormat)
         ws.OutputLillian = 0
         cobolCall("CEEDAYS", nil, nil, nil, &ws.FeedbackCode)
-        ws.WsMessage.WsDate = cobolPackFixedEx(&ws.WsDateToTest, []int{2, 1}, []bool{true, false}, []string{"B", "D"})
-        ws.WsMessage.WsSeverityN = ws.FeedbackCode.FeedbackTokenValue.Case1ConditionId.Severity
-        ws.WsMessage.WsSeverity = cobolFormatZoned(ws.WsMessage.WsSeverityN, 4, false)
-        ws.WsMessage.WsMsgNoN = ws.FeedbackCode.FeedbackTokenValue.Case1ConditionId.MsgNo
-        ws.WsMessage.WsMsgNo = cobolFormatZoned(ws.WsMessage.WsMsgNoN, 4, false)
         res, sev, msg := validarDataCEEDAYS(*lsDate, *lsDateFormat)
-          ws.WsMessage.WsResult = res
-          ws.WsMessage.WsSeverityN = sev
-          ws.WsMessage.WsMsgNoN = msg
+        ws.WsMessage.WsResult = res
+        ws.WsMessage.WsSeverityN = sev
+        ws.WsMessage.WsSeverity = fmt.Sprintf("%04d", sev)
+        ws.WsMessage.WsMsgNoN = msg
+        ws.WsMessage.WsMsgNo = fmt.Sprintf("%04d", msg)
+        ws.WsMessage.Filler1 = "Mesg Code:"
+        ws.WsMessage.Filler2 = " "
+        ws.WsMessage.Filler3 = " "
+        ws.WsMessage.Filler4 = "TstDate:"
+        ws.WsMessage.WsDate = *lsDate
+        ws.WsMessage.Filler5 = " "
+        ws.WsMessage.Filler6 = "Mask used:"
+        ws.WsMessage.WsDateFmt = *lsDateFormat
+        ws.WsMessage.Filler7 = " "
+        ws.WsMessage.Filler8 = "   "
         return -1
     }
     para_a000Main = func() { cobolRunRange(0, 0) }
@@ -1198,7 +1205,23 @@ func Executar_Csutldtc(lsDate *string, lsDateFormat *string, lsResult *string) {
     ws.WsMessage.WsDate = ""
     cobolRunRange(0, 1)
     if goback { return }
-    (*lsResult) = cobolPackFixed(&ws.WsMessage, []int{4, 11, 4, 1, 15, 1, 9, 10, 1, 10, 10, 1, 3}, []bool{false, false, false, false, false, false, false, false, false, false, false, false, false})
+    padR80 := func(s string, w int) string {
+        if len(s) >= w { return s[:w] }
+        return s + strings.Repeat(" ", w-len(s))
+    }
+    (*lsResult) = padR80(ws.WsMessage.WsSeverity, 4) +
+        padR80(ws.WsMessage.Filler1, 11) +
+        padR80(ws.WsMessage.WsMsgNo, 4) +
+        padR80(ws.WsMessage.Filler2, 1) +
+        padR80(ws.WsMessage.WsResult, 15) +
+        padR80(ws.WsMessage.Filler3, 1) +
+        padR80(ws.WsMessage.Filler4, 9) +
+        padR80(ws.WsMessage.WsDate, 10) +
+        padR80(ws.WsMessage.Filler5, 1) +
+        padR80(ws.WsMessage.Filler6, 10) +
+        padR80(ws.WsMessage.WsDateFmt, 10) +
+        padR80(ws.WsMessage.Filler7, 1) +
+        padR80(ws.WsMessage.Filler8, 3)
     returnCode = ws.WsMessage.WsSeverityN
     goback = true; return
 }

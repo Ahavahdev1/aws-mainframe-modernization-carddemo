@@ -453,25 +453,39 @@ func cobolDliDispatch(args ...interface{}) {
 
     switch op {
     case "ISRT":
-        if len(ssas) == 0 { statusOut = "AJ"; break }
+        if len(ssas) == 0 { statusOut = "AJ"; setPcb("00", "AJ", ""); break }
         parent := st.root
         if len(ssas) > 1 {
             parent = imsFindChain(st.root, ssas[:len(ssas)-1])
-            if parent == nil { statusOut = "GE"; break }
+            if parent == nil { statusOut = "GE"; setPcb("00", "GE", ""); break }
         }
         seg, _, _ := imsParseSSA(ssas[len(ssas)-1])
+        if len(ssas) == 1 && st.parentAnchor != nil && st.parentAnchor != st.root && seg != st.parentAnchor.segName {
+            parent = st.parentAnchor
+        }
         vals, key := imsExtractFields(ioPtr)
+        if parent != st.root {
+            parts := make([]string, len(vals))
+            for i, v := range vals { parts[i] = strings.TrimSpace(fmt.Sprint(v)) }
+            key = strings.Join(parts, "|")
+        }
+        lvl := "01"
+        if parent != st.root { lvl = "02" }
         dup := false
         for _, ch := range parent.children {
             if ch.segName == seg && ch.key == key { dup = true; break }
         }
-        if dup { statusOut = "II"; break }
+        if dup {
+            statusOut = "II"
+            setPcb(lvl, "II", seg)
+            break
+        }
         nd := &imsNode{segName: seg, key: key, fields: vals, parent: parent}
         parent.children = append(parent.children, nd)
         st.cursor = nd
-        if len(ssas) == 1 { st.parentAnchor = nd }
+        if parent == st.root { st.parentAnchor = nd }
         segOut = seg
-        setPcb(fmt.Sprintf("%02d", len(ssas)), "  ", segOut)
+        setPcb(lvl, "  ", segOut)
 
     case "GU", "GHU":
         nd := imsFindChain(st.root, ssas)
@@ -1497,21 +1511,61 @@ func imsDTOToNode(dto imsNodeDTO, parent *imsNode) *imsNode {
 }
 
 func imsSaveToDisk(dbName string, st *imsPCBState) {
-	if st == nil || st.root == nil { return }
-	dir := imsDataDir()
-	_ = os.MkdirAll(dir, 0755)
-	dto := imsNodeToDTO(st.root)
-	data, err := json.MarshalIndent(dto, "", "  ")
-	if err != nil { return }
-	path := dir + "/" + strings.ToUpper(dbName) + ".json"
-	_ = os.WriteFile(path, data, 0644)
+  if st == nil || st.root == nil { return }
+  dir := imsDataDir()
+  if err := os.MkdirAll(dir, 0755); err != nil {
+      cobolAbend(16, fmt.Sprintf("IMS mkdir failed: %s: %v", dir, err))
+      return
+  }
+  dto := imsNodeToDTO(st.root)
+  data, err := json.MarshalIndent(dto, "", "  ")
+  if err != nil {
+      cobolAbend(16, fmt.Sprintf("IMS JSON marshal failed: %s: %v", dbName, err))
+      return
+  }
+  path := dir + "/" + strings.ToUpper(dbName) + ".json"
+  tmp := path + ".tmp"
+  f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+  if err != nil {
+      cobolAbend(16, fmt.Sprintf("IMS temp open failed: %s: %v", tmp, err))
+      return
+  }
+  if _, err := f.Write(data); err != nil {
+      _ = f.Close()
+      _ = os.Remove(tmp)
+      cobolAbend(16, fmt.Sprintf("IMS temp write failed: %s: %v", tmp, err))
+      return
+  }
+  if err := f.Sync(); err != nil {
+      _ = f.Close()
+      _ = os.Remove(tmp)
+      cobolAbend(16, fmt.Sprintf("IMS temp sync failed: %s: %v", tmp, err))
+      return
+  }
+  if err := f.Close(); err != nil {
+      _ = os.Remove(tmp)
+      cobolAbend(16, fmt.Sprintf("IMS temp close failed: %s: %v", tmp, err))
+      return
+  }
+  if err := os.Rename(tmp, path); err != nil {
+      _ = os.Remove(tmp)
+      cobolAbend(16, fmt.Sprintf("IMS atomic rename failed: %s -> %s: %v", tmp, path, err))
+      return
+  }
 }
 
 func imsLoadFromDisk(dbName string) *imsPCBState {
-	path := imsDataDir() + "/" + strings.ToUpper(dbName) + ".json"
-	data, err := os.ReadFile(path)
-	if err != nil { return nil }
-	var dto imsNodeDTO
-	if err := json.Unmarshal(data, &dto); err != nil { return nil }
-	return &imsPCBState{root: imsDTOToNode(dto, nil)}
+  path := imsDataDir() + "/" + strings.ToUpper(dbName) + ".json"
+  data, err := os.ReadFile(path)
+  if err != nil {
+      if os.IsNotExist(err) { return nil }
+      cobolAbend(16, fmt.Sprintf("IMS JSON read failed: %s: %v", path, err))
+      return nil
+  }
+  var dto imsNodeDTO
+  if err := json.Unmarshal(data, &dto); err != nil {
+      cobolAbend(16, fmt.Sprintf("IMS JSON corrupt/truncated: %s: %v", path, err))
+      return nil
+  }
+  return &imsPCBState{root: imsDTOToNode(dto, nil)}
 }

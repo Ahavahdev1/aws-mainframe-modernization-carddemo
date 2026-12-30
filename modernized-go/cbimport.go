@@ -895,8 +895,17 @@ func cobolGenOpen(fileName, dd, mode string, isIndexed, isRandom bool, pkOff, pk
             return
         }
         if raw, err := os.ReadFile(path); err == nil {
+            if strings.ToUpper(dd) == "EXPFILE" && len(raw) >= 500 {
+                for off := 0; off+500 <= len(raw); {
+                    gf.rows = append(gf.rows, string(raw[off:off+500]))
+                    off += 500
+                    if off < len(raw) && raw[off] == 13 { off++ }
+                    if off < len(raw) && raw[off] == 10 { off++ }
+                }
+            } else {
             for _, ln := range strings.Split(strings.ReplaceAll(string(raw), string([]byte{13, 10}), string([]byte{10})), string([]byte{10})) {
                 if ln != "" { gf.rows = append(gf.rows, ln) }
+            }
             }
             cobolRebuildGenIdx(gf)
         } else {

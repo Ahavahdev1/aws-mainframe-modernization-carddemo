@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
     "fmt"
     "os"
     "os/exec"
@@ -25,21 +26,26 @@ func main() {
         return env
     }
 
-    runProg := func(name, desc string, env []string, args ...string) {
-        t0 := time.Now()
-        cmdArgs := append([]string{"run", name}, args...)
-        cmd := exec.Command("go", cmdArgs...)
-        cmd.Env = env
-        out, err := cmd.CombinedOutput()
-        dt := time.Since(t0)
-        if err != nil {
-            fmt.Printf("❌ [%s] %s FAILED (%v)\n%s\n", name, desc, dt, string(out))
-            os.Exit(1)
-        }
-        fmt.Printf("✅ [%s] %s SUCCESS (%v)\n", name, desc, dt)
-    }
+    	runProg := func(name, desc string, env []string, args ...string) {
+		t0 := time.Now()
+		cmdArgs := append([]string{"run", name}, args...)
+		cmd := exec.Command("go", cmdArgs...)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		dt := time.Since(t0)
+		outStr := string(out)
+		if err != nil {
+			if strings.Contains(outStr, "exit status 4") || strings.Contains(err.Error(), "exit status 4") {
+				fmt.Printf("⚠️ [%s] %s SUCCESS WITH WARNING RC=4 (%v)\n", name, desc, dt)
+				return
+			}
+			fmt.Printf("❌ [%s] %s FAILED (%v)\n%s\n", name, desc, dt, outStr)
+			os.Exit(1)
+		}
+		fmt.Printf("✅ [%s] %s SUCCESS (%v)\n", name, desc, dt)
+	}
 
-    acctOrig := filepath.Join(baseDir, "acctdata.txt")
+	acctOrig := filepath.Join(baseDir, "acctdata.txt")
     tcatOrig := filepath.Join(baseDir, "tcatbal.txt")
     xrefOrig := filepath.Join(baseDir, "cardxref.txt")
     dalyOrig := filepath.Join(baseDir, "dailytran.txt")
