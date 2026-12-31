@@ -1316,7 +1316,7 @@ func Executar_Cbtrn03c() {
     ws.TransactionHeader1.Filler17 = "Tran Category"
     ws.TransactionHeader1.Filler18 = "Tran Source"
     ws.TransactionHeader1.Filler19 = ""
-    ws.TransactionHeader1.Filler20 = " Amount"
+    ws.TransactionHeader1.Filler20 = "       " + "       Amount"
     ws.TransactionHeader2 = strings.Repeat("-", 133)
     ws.ReportPageTotals.Filler21 = "Page Total"
     ws.ReportPageTotals.Filler22 = ""
