@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -105,6 +106,9 @@ func main() {
 // run starts one program as run_pipeline.go does and checks its exit code.
 func run(prog string, want int, env map[string]string, args ...string) {
 	exe := filepath.Join(os.TempDir(), "carddemo-"+strings.TrimSuffix(prog, ".go"))
+	if runtime.GOOS == "windows" {
+		exe += ".exe" // Windows starts a program only by a name with its extension
+	}
 	if out, err := exec.Command("go", "build", "-o", exe, prog).CombinedOutput(); err != nil {
 		report(prog, false, "does not build: "+firstLine(out))
 		return
@@ -115,13 +119,13 @@ func run(prog string, want int, env map[string]string, args ...string) {
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	timer := time.AfterFunc(60*time.Second, func() {
-		if cmd.Process != nil {
-			cmd.Process.Kill()
-		}
-	})
+	if err := cmd.Start(); err != nil {
+		report(prog, false, "does not start: "+err.Error())
+		return
+	}
+	timer := time.AfterFunc(60*time.Second, func() { cmd.Process.Kill() })
 	defer timer.Stop()
-	cmd.Run()
+	cmd.Wait()
 	if got := cmd.ProcessState.ExitCode(); got != want {
 		report(prog, false, fmt.Sprintf("exit code %d, COBOL ends with %d", got, want))
 	}
