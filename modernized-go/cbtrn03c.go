@@ -1933,17 +1933,23 @@ func formatCobolEdited(val int64, isSignedPlus bool) string {
 	if neg {
 		absVal = -absVal
 	}
+	if absVal == 0 {
+		return strings.Repeat(" ", 15)
+	}
 	dollars := absVal / 100
 	cents := absVal % 100
 
-	dStr := strconv.FormatInt(dollars, 10)
-	var parts []string
-	for i := len(dStr); i > 0; i -= 3 {
-		start := i - 3
-		if start < 0 { start = 0 }
-		parts = append([]string{dStr[start:i]}, parts...)
+	formattedDollars := ""
+	if dollars > 0 {
+		dStr := strconv.FormatInt(dollars, 10)
+		var parts []string
+		for i := len(dStr); i > 0; i -= 3 {
+			start := i - 3
+			if start < 0 { start = 0 }
+			parts = append([]string{dStr[start:i]}, parts...)
+		}
+		formattedDollars = strings.Join(parts, ",")
 	}
-	formattedDollars := strings.Join(parts, ",")
 	numStr := fmt.Sprintf("%s.%02d", formattedDollars, cents)
 
 	sign := " "
