@@ -369,6 +369,9 @@ func imsParseSSA(raw string) (seg string, hasQual bool, qualVal string) {
         if eq := strings.Index(inner, "="); eq != -1 {
             hasQual = true
             qualVal = imsNormKey(inner[eq+1:])
+        } else if eq := strings.Index(strings.ToUpper(inner), "EQ"); eq != -1 {
+            hasQual = true
+            qualVal = imsNormKey(inner[eq+2:])
         }
         return
     }
@@ -443,7 +446,11 @@ func cobolDliDispatch(args ...interface{}) {
         var sl []reflect.Value
         collectLeafVals(reflect.ValueOf(a), &sl)
         if len(sl) > 0 {
-            sv := strings.TrimSpace(fmt.Sprint(sl[0].Interface()))
+            var sb strings.Builder
+            for _, lv := range sl {
+                sb.WriteString(fmt.Sprint(lv.Interface()))
+            }
+            sv := strings.TrimSpace(sb.String())
             if sv != "" { ssas = append(ssas, sv) }
         }
     }

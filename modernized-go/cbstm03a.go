@@ -1708,7 +1708,7 @@ func Executar_Cbstm03a() {
         cobolGenWrite("HTML-FILE", &ws.HtmlLines.HtmlFixedLn, []int{100}, []bool{false}, false, nil, &cobolIoErr)
         ws.HtmlLines.HtmlFixedLn = "<td colspan=\"3\" style=\"padding:0px 5px;background-color:#1d1d96b3;\">"
         cobolGenWrite("HTML-FILE", &ws.HtmlLines.HtmlFixedLn, []int{100}, []bool{false}, false, nil, &cobolIoErr)
-        ws.HtmlLines.HtmlL11.L11Acct = fmt.Sprint(ws.AccountRecord.AcctId)
+        ws.HtmlLines.HtmlL11.L11Acct = fmt.Sprintf("%011d", ws.AccountRecord.AcctId)
         cobolGenWrite("HTML-FILE", &ws.HtmlLines.HtmlL11, []int{34, 20, 5}, []bool{false, false, false}, false, nil, &cobolIoErr)
         ws.HtmlLines.HtmlFixedLn = "</td>"
         cobolGenWrite("HTML-FILE", &ws.HtmlLines.HtmlFixedLn, []int{100}, []bool{false}, false, nil, &cobolIoErr)
